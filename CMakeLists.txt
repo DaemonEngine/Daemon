@@ -209,7 +209,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/external_deps/versions.cmake)
 option(USE_EXTERNAL_DEPS "Download or reuse dependencies from EXTERNAL_DEPS_DIR (mandatory for building and running NaCl .nexe binaries)." ON)
 
 macro(set_deps_dir)
-    set(DEPS_DIR ${EXTERNAL_DEPS_DIR}/${DEPS_SYSTEM}-${DEPS_ARCH}-${DEPS_COMPILER}_${DEPS_VERSION})
+    set(DEPS_DIR ${EXTERNAL_DEPS_DIR}/daemondeps-${DEPS_SYSTEM}-${DEPS_ARCH}-${DEPS_COMPILER}_${DEPS_VERSION})
 endmacro()
 
 set(DEFAULT_USE_EXTERNAL_DEPS_LIBS ON)
@@ -989,20 +989,11 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
 
     foreach(arch_name IN LISTS DAEMON_NACL_ARCH_NAME_LIST)
         # The NaCl loader and IRT are required to load .nexe files
-        if (YOKAI_TARGET_SYSTEM_WINDOWS AND YOKAI_TARGET_ARCH_I686 AND "${arch_name}" STREQUAL "amd64")
-            # Backport compatibility until the external_deps script properly suffixes names in the archives.
-            add_custom_command(TARGET runtime_deps PRE_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${DEPS_DIR}/nacl_loader-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
-                    ${FULL_OUTPUT_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
-            )
-        else()
-            add_custom_command(TARGET runtime_deps PRE_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${DEPS_DIR}/nacl_loader${CMAKE_EXECUTABLE_SUFFIX}
-                    ${FULL_OUTPUT_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
-            )
-        endif()
+        add_custom_command(TARGET runtime_deps PRE_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${DEPS_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
+                ${FULL_OUTPUT_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
+        )
 
         add_custom_command(TARGET runtime_deps PRE_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -1012,14 +1003,13 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
     endforeach()
 
     if (YOKAI_TARGET_SYSTEM_LINUX_COMPATIBILITY)
-        # Backport compatibility until the external_deps script properly suffixes names in the archives.
-        if (YOKAI_TARGET_ARCH_ARM64)
+        foreach(arch_name IN LISTS DAEMON_NACL_MULTILIB_ARCH_NAME_LIST)
             add_custom_command(TARGET runtime_deps PRE_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
-                    ${DEPS_DIR}/lib-armhf
-                    ${FULL_OUTPUT_DIR}/lib-armhf
+                    ${DEPS_DIR}/nacllibs-linux-${arch_name}
+                    ${FULL_OUTPUT_DIR}/nacllibs-linux-${arch_name}
             )
-        endif()
+        endforeach()
 
         # Linux uses a bootstrap program to reserve address space for 32-bit runtimes.
         foreach(arch_name IN LISTS DAEMON_NACL_ARCH_NAME_LIST)
@@ -1027,7 +1017,7 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
             if ("${arch_name}" IN_LIST arch_32bit)
                 add_custom_command(TARGET runtime_deps PRE_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                        ${DEPS_DIR}/nacl_helper_bootstrap
+                        ${DEPS_DIR}/nacl_helper_bootstrap-${system_name}-${arch_name}
                         ${FULL_OUTPUT_DIR}/nacl_helper_bootstrap-${system_name}-${arch_name}
                 )
             endif()

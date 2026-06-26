@@ -1243,17 +1243,13 @@ build_naclsdk() {
 
 # For linux-arm64
 naclruntime_vendor_libc() {
-	mkdir -p "${PREFIX}/lib-armhf"
+	local lib_dir="${PREFIX}/nacllibs-linux-armhf"
+	mkdir -p "${lib_dir}"
 	# HACK: assume Debian paths
 	# TODO: are all of them really needed? Just copied what we got from the PNaCl SDK, except
 	#       libstdc++ since the loader is now built with -static-libstdc++.
-	smart_copy -R /usr/lib/arm-linux-gnueabihf/{ld-linux-armhf.so.3,libc.so.6,libgcc_s.so.1,libm.so.6,libpthread.so.0,librt.so.1} "${PREFIX}/lib-armhf/."
-	# Copy the library loader instead of renaming it because there may still be some
-	# references to ld-linux-armhf.so.3 in binaries.
-	smart_copy "${PREFIX}/lib-armhf/ld-linux-armhf.so.3" "${PREFIX}/lib-armhf/ld-linux-armhf"
-	# We can't use patchelf or 'nacl_helper_bootstrap nacl_loader' will complain:
-	#   bootstrap_helper: nacl_loader: ELF file has unreasonable e_phnum=13
-	sed -e 's|/lib/ld-linux-armhf.so.3|lib-armhf/ld-linux-armhf|' -i "${PREFIX}/nacl_loader"
+	smart_copy -R /usr/lib/arm-linux-gnueabihf/{ld-linux-armhf.so.3,libc.so.6,libgcc_s.so.1,libm.so.6,libpthread.so.0,librt.so.1} "${lib_dir}/."
+	patchelf --set-interpreter "nacllibs-linux-armhf/ld-linux-armhf.so.3" "${PREFIX}/nacl_loader-linux-armhf"
 }
 
 # Tool for building Native Client
@@ -1276,31 +1272,24 @@ build_naclruntime() {
 	fi
 
 	case "${PLATFORM}" in
-	linux-amd64-*)
-		naclruntime_impl linux-amd64-default linux x86-64
-		;;
-	linux-i686-*)
-		naclruntime_impl linux-i686-default linux x86-32
-		;;
-	linux-armhf-*)
-		naclruntime_impl linux-armhf-default linux arm
+	linux-amd64-*|linux-i686-*|linux-armhf-*)
+		naclruntime_impl "${PLATFORM}"
 		;;
 	linux-arm64-*)
-		naclruntime_impl linux-armhf-default linux arm
+		naclruntime_impl linux-armhf-default
 		naclruntime_vendor_libc
 
-		# Later after making binary names distinguishable we can add the box64 alternative:
-		# naclruntime_impl linux-amd64-default linux x86-64
+		naclruntime_impl linux-amd64-default
 		;;
 	macos-*-*)
-		naclruntime_impl macos-amd64-default mac x86-64
+		naclruntime_impl macos-amd64-default
 		;;
 	windows-amd64-*)
-		naclruntime_msvc_impl amd64 ''
+		naclruntime_msvc_impl "${PLATFORM}"
 		;;
 	windows-i686-*)
-		naclruntime_msvc_impl amd64 '-amd64'
-		naclruntime_msvc_impl i686 ''
+		naclruntime_msvc_impl windows-amd64-msvc
+		naclruntime_msvc_impl "${PLATFORM}"
 		;;
 	*)
 		log ERROR 'Unsupported platform for naclruntime'
@@ -1309,9 +1298,34 @@ build_naclruntime() {
 }
 
 naclruntime_impl() {
-	local target_platform="${1}"
-	local scons_os="${2}"
-	local scons_arch="${3}"
+	local nacl_platform="${1}"
+	local nacl_system="$(cut -f1 -d- <<< "${nacl_platform}")"
+	local nacl_arch="$(cut -f2 -d- <<< "${nacl_platform}")"
+	local nacl_target="${nacl_system}-${nacl_arch}"
+
+	case "${nacl_system}" in
+	macos)
+		local scons_os='mac'
+		;;
+	windows)
+		local scons_os='win'
+		;;
+	*)
+		local scons_os="${nacl_system}"
+		;;
+	esac
+
+	case "${nacl_arch}" in
+	amd64)
+		local scons_arch='x86-64'
+		;;
+	i686)
+		local scons_arch='x86-32'
+		;;
+	armhf)
+		local scons_arch='arm'
+		;;
+	esac
 
 	local dir_name="native_client-${NACLRUNTIME_VERSION}"
 	local archive_name="naclruntime_${NACLRUNTIME_VERSION}.tar.gz"
@@ -1326,36 +1340,37 @@ naclruntime_impl() {
 	(
 		# I don't think SCons uses any variables other than PATH, so this is not necessary, but
 		# just to be sure...
-		"setup_${target_platform}"
+		"setup_${nacl_platform}"
 
 		scons --mode="opt-${scons_os},nacl_irt" platform="${scons_arch}" \
 			--no-clang saigo=1 saigo_newlib_dir="${saigo_dir}" \
 			werror=0 sysinfo=0 sel_ldr irt_core
 
-		cp "scons-out/opt-${scons_os}-${scons_arch}/staging/sel_ldr" "${PREFIX}/nacl_loader"
+		cp "scons-out/opt-${scons_os}-${scons_arch}/staging/sel_ldr" "${PREFIX}/nacl_loader-${nacl_target}"
 		if [ -f "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" ]
 		then
-			cp "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" "${PREFIX}/nacl_helper_bootstrap"
+			cp "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" "${PREFIX}/nacl_helper_bootstrap-${nacl_target}"
 		fi
-		local target_arch="$(cut -d- -f2 <<< "${target_platform}")"
-		"${saigo_dir}/bin/nacl-strip" "scons-out/nacl_irt-${scons_arch}/staging/irt_core.nexe" -o "${PREFIX}/irt_core-${target_arch}.nexe"
+		"${saigo_dir}/bin/nacl-strip" "scons-out/nacl_irt-${scons_arch}/staging/irt_core.nexe" -o "${PREFIX}/irt_core-${nacl_arch}.nexe"
 	)
 }
 
 naclruntime_msvc_impl() {
-	local arch="${1}"
-	local loader_suffix="${2}"
+	local nacl_platform="${1}"
+	local nacl_system="$(cut -f1 -d- <<< "${nacl_platform}")"
+	local nacl_arch="$(cut -f2 -d- <<< "${nacl_platform}")"
+	local nacl_target="${nacl_system}-${nacl_arch}"
 
-	local archive_basename="naclruntime-windows-${arch}_${NACLRUNTIME_VERSION}"
+	local archive_basename="naclruntime-${nacl_target}_${NACLRUNTIME_VERSION}"
 	local archive_name="${archive_basename}.zip"
 
 	download_extract naclruntime "${archive_name}" \
 		"${NACLRUNTIME_MSVC_BASEURL}/download/v${NACLRUNTIME_VERSION}/${archive_name}"
 	"${download_only}" && return
 
-	cp "${archive_basename}/sel_ldr.exe" "${PREFIX}/bin/nacl_loader${loader_suffix}.exe"
+	cp "${archive_basename}/sel_ldr.exe" "${PREFIX}/bin/nacl_loader-${nacl_target}.exe"
 	local saigo_dir="${WORK_DIR}/saigosdk-${NATIVE_SYS}_${SAIGOSDK_VERSION}"
-	"${saigo_dir}/bin/nacl-strip" "${archive_basename}/irt_core.nexe" -o "${PREFIX}/bin/irt_core-${arch}.nexe"
+	"${saigo_dir}/bin/nacl-strip" "${archive_basename}/irt_core.nexe" -o "${PREFIX}/bin/irt_core-${nacl_arch}.nexe"
 }
 
 # Check for DLL dependencies on MinGW stuff. For MSVC platforms this is bad because it should work
@@ -1574,7 +1589,7 @@ common_setup() {
 	if "${GLOBAL_SETUP_ONCE:-true}"
 	then
 		DOWNLOAD_DIR="${WORK_DIR}/download_cache"
-		PKG_BASEDIR="${PLATFORM}_${DEPS_VERSION}"
+		PKG_BASEDIR="daemondeps-${PLATFORM}_${DEPS_VERSION}"
 		PKG_TARBALL="${PKG_BASEDIR}.tar.xz"
 		BUILD_BASEDIR="build-${PKG_BASEDIR}"
 		BUILD_DIR="${WORK_DIR}/${BUILD_BASEDIR}"

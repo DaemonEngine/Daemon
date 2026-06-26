@@ -119,7 +119,7 @@ static std::string ResolveBox64Path(std::string naclPath) {
 		std::string providedPath = FS::Path::Build(naclPath, "box64");
 
 		if (FS::RawPath::FileExists(providedPath)) {
-			const std::string libs_linux_amd64 = "libs-linux-amd64";
+			const std::string libs_linux_amd64 = "nacllibs-linux-amd64";
 			const std::string libgcc_linux_amd64 = "libgcc_s.so.1";
 
 			std::string libsDirPath = FS::Path::Build(naclPath, libs_linux_amd64);
@@ -385,7 +385,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 	char* emptyEnv[] = { nullptr };
 
 #if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
-	char* libEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=libs-linux-armhf"), nullptr };
+	char* libEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=nacllibs-linux-armhf"), nullptr };
 
 	if (flags.has(VmFlag::UseArmhfMultiarch)) {
 		if (0 != posix_spawn_file_actions_addchdir_np(&fileActions, FS::GetLibPath().c_str())) {
@@ -414,8 +414,8 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 }
 
 #if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
-static const char libs_linux_armhf[] = "lib-armhf";
-static const char libld_linux_armhf[] = "ld-linux-armhf";
+static const char nacllibs_linux_armhf[] = "nacllibs-linux-armhf";
+static const char libld_linux_armhf[] = "ld-linux-armhf.so.3";
 
 enum class ExeSupport
 {
@@ -427,7 +427,7 @@ enum class ExeSupport
 static ExeSupport CheckExeSupport()
 {
 	std::string probe = FS::Path::Build(
-	FS::Path::Build(FS::GetLibPath(), libs_linux_armhf), libld_linux_armhf);
+	FS::Path::Build(FS::GetLibPath(), nacllibs_linux_armhf), libld_linux_armhf);
 	char *const argv[] = {
 		const_cast<char *>(probe.c_str()),
 		nullptr,
@@ -457,7 +457,7 @@ static ExeSupport CheckExeSupport()
 		return ExeSupport::Unsupported;
 
 	case ENOENT:
-		Log::Warn("Multiarch probe returned ENOENT: is install missing %s?", libs_linux_armhf);
+		Log::Warn("Multiarch probe returned ENOENT: is install missing %s?", nacllibs_linux_armhf);
 		return ExeSupport::Unknown;
 
 	default:
