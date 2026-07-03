@@ -1105,7 +1105,7 @@ build_box64() {
 	case "${PLATFORM}" in
 	*-arm64-*)
 		box64_cmake_args+=(-DARM64=ON)
-		box64_cmake_args+=(-DARM_DYNAREC=OFF)
+		box64_cmake_args+=(-DARM_DYNAREC=ON)
 		;;
 	*)
 		log ERROR 'Unsupported architecture for box64'
@@ -1818,11 +1818,11 @@ all_linux_i686_default_packages='native-scons zlib gmp nettle curl sdl3 glew png
 base_linux_amd64_default_packages="${base_linux_i686_default_packages} naclsdk"
 all_linux_amd64_default_packages="${all_linux_i686_default_packages} naclsdk"
 
-base_linux_arm64_default_packages='sdl3 naclruntime'
-all_linux_arm64_default_packages='zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile ncurses naclruntime'
+base_linux_armhf_default_packages='sdl3 naclruntime'
+all_linux_armhf_default_packages='zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile ncurses naclruntime'
 
-base_linux_armhf_default_packages="${base_linux_arm64_default_packages}"
-all_linux_armhf_default_packages="${all_linux_arm64_default_packages}"
+base_linux_arm64_default_packages="${base_linux_armhf_default_packages} box64"
+all_linux_arm64_default_packages="${all_linux_armhf_default_packages} box64"
 
 all_linux_platforms='linux-amd64-default linux-arm64-default linux-armhf-default linux-i686-default'
 all_windows_platforms='windows-amd64-mingw windows-amd64-msvc windows-i686-mingw windows-i686-msvc'
@@ -1886,9 +1886,12 @@ printHelp() {
 	    all     ${all_linux_i686_default_packages}
 
 	linux-arm64-default:
-	linux-armhf-default:
 	    base    ${base_linux_arm64_default_packages}
 	    all     ${all_linux_arm64_default_packages}
+
+	linux-armhf-default:
+	    base    ${base_linux_armhf_default_packages}
+	    all     ${all_linux_armhf_default_packages}
 
 	EOF
 
