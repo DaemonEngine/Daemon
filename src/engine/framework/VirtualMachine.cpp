@@ -94,6 +94,11 @@ static Cvar::Cvar<std::string> vm_box64_path(
 	"Path to the box64 binary for NaCl emulation (empty = use provided one or search PATH if missing)",
 	Cvar::NONE, "");
 
+static Cvar::Cvar<bool> vm_box64_force(
+	"vm.box64.force",
+	"Force usage of box64 when supported",
+	Cvar::NONE, false);
+
 // Resolve box64 binary path by looking for a provided one or searching PATH if not explicitly set.
 static std::string ResolveBox64Path(std::string naclPath) {
 	std::string requestedPath = vm_box64_path.Get();
@@ -491,20 +496,23 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 #if defined(YOKAI_ARCH_ARM64)
 	bool armhfSupported = false;
 
-	switch (CheckExeSupport())
+	if (!vm_box64_force.Get())
 	{
-		case ExeSupport::Supported:
-			Log::Notice("Working multiarch support.");
-			armhfSupported = true;
-			break;
+		switch (CheckExeSupport())
+		{
+			case ExeSupport::Supported:
+				Log::Notice("Working multiarch support.");
+				armhfSupported = true;
+				break;
 
-		case ExeSupport::Unsupported:
-			Log::Notice("Unsupported multiarch.");
-			break;
+			case ExeSupport::Unsupported:
+				Log::Notice("Unsupported multiarch.");
+				break;
 
-		case ExeSupport::Unknown:
-			Log::Warn("Cannot determine multiarch support.");
-			break;
+			case ExeSupport::Unknown:
+				Log::Warn("Cannot determine multiarch support.");
+				break;
+		}
 	}
 
 #if defined(DAEMON_NACL_BOX64_EMULATION)
