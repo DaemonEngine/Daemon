@@ -357,6 +357,60 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 #endif
 }
 
+#if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+static const char libs_linux_armhf[] = "lib-armhf";
+static const char libld_linux_armhf[] = "ld-linux-armhf";
+
+enum class ExeSupport
+{
+	Supported,
+	Unsupported,
+	Unknown,
+};
+
+static ExeSupport CheckExeSupport()
+{
+	std::string probe = FS::Path::Build(
+		FS::Path::Build(FS::GetLibPath(), libs_linux_armhf), libld_linux_armhf);
+	char *const argv[] = {
+		const_cast<char *>(probe.c_str()),
+		nullptr,
+	};
+
+	posix_spawn_file_actions_t fileActions;
+	if (0 != posix_spawn_file_actions_init(&fileActions) ||
+	    0 != posix_spawn_file_actions_addclose(&fileActions, STDIN_FILENO) ||
+	    0 != posix_spawn_file_actions_addclose(&fileActions, STDOUT_FILENO) ||
+	    0 != posix_spawn_file_actions_addclose(&fileActions, STDERR_FILENO)) {
+		Sys::Error("VM: failed to construct posix_spawn_file_actions_t");
+	}
+
+	pid_t pid;
+	int ret = posix_spawn(&pid, probe.c_str(), &fileActions, nullptr, argv, nullptr);
+	int e = errno;
+	posix_spawn_file_actions_destroy(&fileActions);
+	if (ret == 0) {
+		if (pid != waitpid(pid, nullptr, 0)) {
+			Log::Warn("Problem cleaning up process from multiarch probe");
+		}
+		return ExeSupport::Supported;
+	}
+
+	switch (e) {
+	case ENOEXEC:
+		return ExeSupport::Unsupported;
+
+	case ENOENT:
+		Log::Warn("Multiarch probe returned ENOENT: is install missing %s?", libs_linux_armhf);
+		return ExeSupport::Unknown;
+
+	default:
+		Log::Warn("Multiarch probe failed: %s", strerror(e));
+		return ExeSupport::Unknown;
+	}
+}
+#endif // defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+
 #if defined(DAEMON_NACL_RUNTIME_ENABLED)
 static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket, IPC::Socket> pair, Str::StringRef name, bool debug, bool extract, int debugLoader) {
 	const std::string& libPath = FS::GetLibPath();
@@ -381,15 +435,40 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	bool i686ForceAmd64 = systemInfo.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64;
 #endif // !( !defined(_WIN32) || defined(_WIN64) )
 
-#if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
-	const std::string libs_linux_armhf = "lib-armhf";
-	const std::string libld_linux_armhf = "ld-linux-armhf";
+#if defined(DAEMON_NACL_BOX64_EMULATION)
+	bool useBox64 = true;
+	std::string box64Path;
+#else // !defined(DAEMON_NACL_BOX64_EMULATION)
+	constexpr bool useBox64 = false;
+#endif // !defined(DAEMON_NACL_BOX64_EMULATION)
 
-	std::string libsDirPath = FS::Path::Build(libPath, libs_linux_armhf);
-	std::string libLoaderPath = FS::Path::Build(libsDirPath, libld_linux_armhf);
-#endif // defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
+#if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+	bool armhfSupported;
+	switch (CheckExeSupport())
+	{
+		case ExeSupport::Supported:
+			Log::Notice("Working multiarch support.");
+			armhfSupported = true;
+			break;
 
-	std::string arch = i686ForceAmd64 ? "amd64" : DAEMON_NACL_ARCH_STRING;
+		case ExeSupport::Unsupported:
+			Log::Notice("Unsupported multiarch.");
+			armhfSupported = false;
+			break;
+
+		case ExeSupport::Unknown:
+			Log::Warn("Cannot determine multiarch support.");
+			armhfSupported = false;
+			break;
+	}
+
+	if (armhfSupported) {
+		Log::Notice("Preferring multiarch over Box64 emulation.");
+		useBox64 = false;
+	}
+#endif // defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+
+	std::string arch = (useBox64 || i686ForceAmd64) ? "amd64" : DAEMON_NACL_ARCH_STRING;
 
 	std::string moduleName = Str::Format("%s-%s.nexe", name, arch);
 	std::string irt = FS::Path::Build(naclPath, Str::Format("irt_core-%s.nexe", arch));
@@ -429,11 +508,13 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	}
 
 #if defined(DAEMON_NACL_BOX64_EMULATION)
-	std::string box64Path = ResolveBox64Path(naclPath);
-	Log::Notice("Using Box64 emulator: %s", box64Path);
-	args.push_back(box64Path.c_str());
-	inheritEnvironment = true;
-#endif
+	if (useBox64) {
+		box64Path = ResolveBox64Path(naclPath);
+		Log::Notice("Using Box64 emulator: %s", box64Path);
+		args.push_back(box64Path.c_str());
+		inheritEnvironment = true;
+	}
+#endif // DAEMON_NACL_BOX64_EMULATION
 
 #if defined(DAEMON_NACL_RUNTIME_LINUX)
 	std::string bootstrapPath;
@@ -466,6 +547,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 
 #if defined(DAEMON_NACL_RUNTIME_LINUX) && (defined(YOKAI_ARCH_ARM64) || defined(YOKAI_ARCH_ARMHF))
 	if (enableQualification
+	&& !useBox64
 	&& workaround_naclArchitecture_arm64_disableQualification.Get()) {
 		/* This is required to run armhf NaCl loader on arm64 kernel
 		otherwise nexe loading fails with this message:
@@ -491,6 +573,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 
 #if defined(DAEMON_NACL_BOX64_EMULATION)
 	if (enableQualification
+	&& useBox64
 	&& workaround_box64_disableQualification.Get()) {
 		/* When running the amd64 NaCl loader under Box64, the loader's
 		platform qualification will fail because the CPU is not actually x86_64.
