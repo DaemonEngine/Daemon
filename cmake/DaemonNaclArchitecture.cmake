@@ -72,6 +72,14 @@ function(daemon_detect_nacl_arch target_arch)
 				add_nacl_multilib_arch("amd64")
 				add_definitions(-DDAEMON_NACL_BOX64_EMULATION)
 			endif()
+		elseif ("${target_arch}" STREQUAL "arm64")
+			# Temporary HACK so that arm64 box64 is testable until it's added to the deps package
+			# Don't add it to the "nacl architecture list" or there will be a failed attempt to copy the loader.
+			# Must install NaCl runtime manually as described above.
+			option(DAEMON_NACL_BOX64_EMULATION "Use Box64 to emulate x86_64 NaCl loader on unsupported platforms" OFF)
+			if (DAEMON_NACL_BOX64_EMULATION)
+				add_definitions(-DDAEMON_NACL_BOX64_EMULATION)
+			endif()
 		endif()
 	elseif (YOKAI_TARGET_SYSTEM_MACOS)
 		if ("${target_arch}" STREQUAL "amd64")
