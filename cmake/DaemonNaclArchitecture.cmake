@@ -60,6 +60,10 @@ function(daemon_detect_nacl_arch target_arch)
 		endif()
 
 		if ("${target_arch}" IN_LIST box64_usage)
+			# Note: currently you must manually install alongside the engine the NaCl runtime
+			# files from the linux-amd64-default deps package:
+			# - nacl_loader, renamed to nacl_loader-amd64
+			# - irt-core_amd64.nexe
 			option(DAEMON_NACL_BOX64_EMULATION "Use Box64 to emulate x86_64 NaCl loader on unsupported platforms" ON)
 
 			if (DAEMON_NACL_BOX64_EMULATION)
