@@ -542,7 +542,7 @@ public:
                 .detach();
         } else {
             if (!DoFault(args)) {
-                Print("Usage: %s (drop | error | segfault | intdiv | floatinvalid | floatdiv | floatoverflow"
+                Print("Usage: %s (drop | error | segfault | stack | intdiv | floatinvalid | floatdiv | floatoverflow"
                       " | unreachable | exception | throw | terminate | abort | freeze <seconds>) [thread]",
                       args.Argv(0));
             }
@@ -570,6 +570,8 @@ private:
         } else if (how == "segfault") {
             volatile auto p = (volatile char*)1;
             *p = 'x';
+        } else if (how == "stack") { // stack overflow
+            DoFault(args);
         } else if (how == "intdiv") {
             volatile int n = 0;
             n = n / n;
