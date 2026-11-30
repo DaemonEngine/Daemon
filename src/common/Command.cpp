@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "Common.h"
 
+#include <cassert>
 #include "engine/qcommon/qcommon.h"
 
 namespace Cmd {
@@ -543,7 +544,8 @@ public:
         } else {
             if (!DoFault(args)) {
                 Print("Usage: %s (drop | error | segfault | stack | intdiv | floatinvalid | floatdiv | floatoverflow"
-                      " | unreachable | exception | throw | terminate | abort | freeze <seconds>) [thread]",
+                      " | unreachable | exception | throw | terminate | abort"
+                      " | assert | assertknown | cassert | freeze <seconds>) [thread]",
                       args.Argv(0));
             }
         }
@@ -595,6 +597,15 @@ private:
             std::thread t([]{});
         } else if (how == "abort") {
             std::abort();
+        } else if (how == "assert") {
+            volatile int one = 1;
+            ASSERT_EQ(+one, 2);
+            Q_UNUSED(one);
+        } else if (how == "assertknown") {
+            // Known to fail at compile time - may have UNREACHABLE-like semantics in release mode
+            ASSERT(false);
+        } else if (how == "cassert") {
+            assert(false);
         } else {
             return false;
         }
