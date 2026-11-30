@@ -11,6 +11,7 @@ Do an end-to-end test of the Breakpad crash dump and stack trace workflow:
 """
 
 import argparse
+import re
 import os
 import shutil
 import subprocess
@@ -63,7 +64,7 @@ class Test:
 
 class BreakpadCrashTest(Test):
     def __init__(self, module, engine, tprefix, fault):
-        super().__init__(module + "." + fault)
+        super().__init__(module + "." + fault.replace(" ", "-"))
         self.engine = engine
         self.tprefix = tprefix
         self.fault = fault
@@ -94,7 +95,7 @@ class BreakpadCrashTest(Test):
                             *DAEMON_USER_ARGS,
                             *["+devmap plat23"] * (self.tprefix == "sgame."),
                             "+delay 20f echo CRASHTEST_BEGIN",
-                            f"+delay 20f {self.tprefix}injectFault", self.fault,
+                            f"+delay 20f {self.tprefix}injectFault {self.fault}",
                             "+delay 20f echo CRASHTEST_END",
                             "+delay 40f quit"],
                             stderr=subprocess.PIPE, check=bool(self.tprefix))
@@ -166,7 +167,12 @@ class ModuleCrashTests(Test):
             print(f"Symbolizing '{target}'...")
             subprocess.check_call(Virtualize([PathJoin(BREAKPAD_DIR, "symbolize.py"),
                                               "--symbol-directory", SYMBOL_DIR, target]))
+        if FAULT:
+            self.Verify(BreakpadCrashTest(module, engine, tprefix, FAULT).Go())
+        else:
+            self.DefaultTests(module, engine, tprefix)
 
+    def DefaultTests(self, module, engine, tprefix):
         self.Verify(BreakpadCrashTest(module, engine, tprefix, "segfault").Go())
         if tprefix or not EXE:
             # apparently abort() is caught on Linux but not Windows
@@ -185,6 +191,7 @@ def ArgParser(usage=None):
     ap.add_argument("--game-dir", type=str, default=".", help="Path to Daemon (+ gamelogic) binaries")
     ap.add_argument("--breakpad-dir", type=str, default=BREAKPAD_DIR, help=r"Path to Breakpad repo containing built dump_syms and stackwalk binaries. It may be a \\wsl.localhost\ path on Windows hosts in order to symbolize NaCl.")
     ap.add_argument("--no-breakpad", action="store_true", help="Do not symbolize or stack-walk; only test for dump file existence")
+    ap.add_argument("--fault", type=str, help="test this /injectFault arg(s) (space-separated) instead of default tests")
     ap.add_argument("--give-up", action="store_true", help="Stop after first test failure")
     ap.add_argument("--nacl-arch", type=str, choices=["amd64", "i686", "armhf"], default="amd64") # TODO auto-detect?
     ap.add_argument("module", nargs="*",
@@ -204,6 +211,10 @@ ap.add_argument("--daemon-args", nargs=argparse.REMAINDER, default=[],
 pa = ap.parse_args(sys.argv[1:])
 GAME_DIR = pa.game_dir
 BREAKPAD_DIR = None if pa.no_breakpad else pa.breakpad_dir
+FAULT = pa.fault
+if FAULT is not None:
+    # Can be multi-arg e.g. "segfault thread" which is a single command meaning segfault in a non-main thread
+    assert re.match(r"^\w+( \w+)*$", FAULT)
 GIVE_UP = pa.give_up
 DAEMON_USER_ARGS = pa.daemon_args
 NACL_ARCH = pa.nacl_arch
