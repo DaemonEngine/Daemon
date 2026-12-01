@@ -981,6 +981,12 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
     add_custom_target(runtime_deps)
     set_target_properties(runtime_deps PROPERTIES FOLDER "CMakePlumbing")
 
+	if (YOKAI_TARGET_SYSTEM_FREEBSD)
+		set(system_name "linux")
+	else()
+		string(TOLOWER "${YOKAI_TARGET_SYSTEM_NAME}" system_name)
+	endif()
+
     foreach(arch_name IN LISTS DAEMON_NACL_ARCH_NAME_LIST)
         # The NaCl loader and IRT are required to load .nexe files
         if (YOKAI_TARGET_SYSTEM_WINDOWS AND YOKAI_TARGET_ARCH_I686 AND "${arch_name}" STREQUAL "amd64")
@@ -988,13 +994,13 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
             add_custom_command(TARGET runtime_deps PRE_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${DEPS_DIR}/nacl_loader-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
-                    ${FULL_OUTPUT_DIR}/nacl_loader-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
+                    ${FULL_OUTPUT_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
             )
         else()
             add_custom_command(TARGET runtime_deps PRE_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${DEPS_DIR}/nacl_loader${CMAKE_EXECUTABLE_SUFFIX}
-                    ${FULL_OUTPUT_DIR}/nacl_loader-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
+                    ${FULL_OUTPUT_DIR}/nacl_loader-${system_name}-${arch_name}${CMAKE_EXECUTABLE_SUFFIX}
             )
         endif()
 
@@ -1022,7 +1028,7 @@ if (DEPS_DIR AND HAS_NACL AND (BUILD_CLIENT OR BUILD_TTY_CLIENT OR BUILD_SERVER 
                 add_custom_command(TARGET runtime_deps PRE_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different
                         ${DEPS_DIR}/nacl_helper_bootstrap
-                        ${FULL_OUTPUT_DIR}/nacl_helper_bootstrap-${arch_name}
+                        ${FULL_OUTPUT_DIR}/nacl_helper_bootstrap-${system_name}-${arch_name}
                 )
             endif()
         endforeach()
