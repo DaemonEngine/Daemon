@@ -470,9 +470,19 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 
 	std::string arch = (useBox64 || i686ForceAmd64) ? "amd64" : DAEMON_NACL_ARCH_STRING;
 
+#if defined(_WIN32)
+	const char *system = "windows";
+#elif defined(__APPLE__)
+	const char *system = "macos";
+#elif defined(DAEMON_NACL_RUNTIME_LINUX)
+	const char *system = "linux";
+#endif
+
+	std::string platform = Str::Format("%s-%s", system, arch);
+
 	std::string moduleName = Str::Format("%s-%s.nexe", name, arch);
 	std::string irt = FS::Path::Build(naclPath, Str::Format("irt_core-%s.nexe", arch));
-	std::string nacl_loader = FS::Path::Build(naclPath, Str::Format("nacl_loader-%s%s", arch, EXE_EXT));
+	std::string nacl_loader = FS::Path::Build(naclPath, Str::Format("nacl_loader-%s%s", platform, EXE_EXT));
 
 	std::string modulePath;
 
@@ -524,7 +534,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	if (useBootstrap) {
 		CheckMinAddressSysctlTooLarge();
 
-		bootstrapPath = FS::Path::Build(naclPath, Str::Format("nacl_helper_bootstrap-%s", arch));
+		bootstrapPath = FS::Path::Build(naclPath, Str::Format("nacl_helper_bootstrap-%s", platform));
 		if (!FS::RawPath::FileExists(bootstrapPath)) {
 			Sys::Error("NaCl bootstrap helper not found: %s", bootstrapPath);
 		}
