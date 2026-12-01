@@ -573,15 +573,15 @@ private:
         } else if (how == "intdiv") {
             volatile int n = 0;
             n = n / n;
-		} else if (how == "floatinvalid") {
-			volatile float f = -1.0f;
-			f = sqrtf(f);
+        } else if (how == "floatinvalid") {
+            volatile float f = -1.0f;
+            f = sqrtf(f);
         } else if (how == "floatdiv") {
             volatile float f = 0;
             f = 1 / f;
-		} else if (how == "floatoverflow") {
-			volatile float f = std::numeric_limits<float>::max();
-			f = 2 * f;
+        } else if (how == "floatoverflow") {
+            volatile float f = std::numeric_limits<float>::max();
+            f = 2 * f;
         } else if (how == "unreachable") { // May print the usage string :)
             UNREACHABLE();
         } else if (how == "exception") { // std::exception
