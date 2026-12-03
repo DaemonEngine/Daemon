@@ -106,6 +106,14 @@ extract() {
 		# cygtar to extract them.
 		"${SCRIPT_DIR}/cygtar.py" -xjf "${archive_file}" -C "${extract_dir}"
 		;;
+	*.deb)
+		(
+			cd "${extract_dir}"
+			ar x "${archive_file}"
+		)
+		local data_archive_file="$(find "${extract_dir}" -type f -name 'data.tar.*')"
+		extract "${data_archive_file}" "${extract_dir}/data"
+		;;
 	*.dmg)
 		local dmg_temp_dir="$(mktemp -d)"
 		hdiutil attach -mountpoint "${dmg_temp_dir}" "${archive_file}"
@@ -1243,13 +1251,50 @@ build_naclsdk() {
 
 # For linux-arm64
 naclruntime_vendor_libc() {
-	local lib_dir="${PREFIX}/nacllibs-linux-armhf"
-	mkdir -p "${lib_dir}"
-	# HACK: assume Debian paths
-	# TODO: are all of them really needed? Just copied what we got from the PNaCl SDK, except
-	#       libstdc++ since the loader is now built with -static-libstdc++.
-	smart_copy -R /usr/lib/arm-linux-gnueabihf/{ld-linux-armhf.so.3,libc.so.6,libgcc_s.so.1,libm.so.6,libpthread.so.0,librt.so.1} "${lib_dir}/."
-	patchelf --set-interpreter "nacllibs-linux-armhf/ld-linux-armhf.so.3" "${PREFIX}/nacl_loader-linux-armhf"
+	local libc_target="${1}"
+
+	case "${libc_target}" in
+	'linux-armhf')
+		# From Trixie
+		local glibc_baseurl='http://ftp.cl.debian.org/debian/pool/main/g/glibc'
+		local glibc_archive='libc6_2.41-12+deb13u5_armhf.deb'
+
+		local libgcc_baseurl='http://ftp.debian.org/debian/pool/main/g/gcc-14'
+		local libgcc_archive='libgcc-s1_14.2.0-19_armhf.deb'
+
+		download_extract debian-glibc-armhf "${glibc_archive}" \
+			"${glibc_baseurl}/${glibc_archive}"
+
+		download_extract debian-libgcc-armhf "${libgcc_archive}" \
+			"${libgcc_baseurl}/${libgcc_archive}"
+
+		"${download_only}" && return
+
+		local lib_dir="${PREFIX}/nacllibs-linux-armhf"
+		mkdir -p "${lib_dir}"
+		smart_copy -R \
+			"${BUILD_DIR}/debian-glibc-armhf/data/usr/lib/arm-linux-gnueabihf/"{ld-linux-armhf.so.3,libc.so.6} \
+			"${BUILD_DIR}/debian-libgcc-armhf/data/usr/lib/arm-linux-gnueabihf/libgcc_s.so.1" \
+			"${lib_dir}/."
+		patchelf --set-interpreter "nacllibs-linux-armhf/ld-linux-armhf.so.3" "${PREFIX}/nacl_loader-linux-armhf"
+		;;
+	'linux-box64')
+		# From Trixie
+		local libgcc_baseurl='http://ftp.debian.org/debian/pool/main/g/gcc-14'
+		local libgcc_archive='libgcc-s1_14.2.0-19_amd64.deb'
+
+		download_extract debian-libgcc "${libgcc_archive}" \
+			"${libgcc_baseurl}/${libgcc_archive}"
+
+		"${download_only}" && return
+
+		local lib_dir="${PREFIX}/nacllibs-linux-amd64"
+		mkdir -p "${lib_dir}"
+		smart_copy -R \
+			"${BUILD_DIR}/debian-libgcc/data/usr/lib/x86_64-linux-gnu/libgcc_s.so.1" \
+			"${lib_dir}/."
+		;;
+	esac
 }
 
 # Tool for building Native Client
@@ -1277,9 +1322,10 @@ build_naclruntime() {
 		;;
 	linux-arm64-*)
 		naclruntime_impl linux-armhf-default
-		naclruntime_vendor_libc
+		naclruntime_vendor_libc linux-armhf
 
 		naclruntime_impl linux-amd64-default
+		naclruntime_vendor_libc linux-box64
 		;;
 	macos-*-*)
 		naclruntime_impl macos-amd64-default
