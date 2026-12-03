@@ -179,6 +179,7 @@ static Cvar::Cvar<bool> vm_nacl_qualification(
 
 enum class VmFlag : std::uint32_t {
 	InheritEnvironment = 1u << 0,
+	UseArmhfMultiarch = 1u << 1,
 };
 
 class VmFlags {
@@ -371,21 +372,26 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 		Sys::Error("VM: failed to construct posix_spawn_file_actions_t");
 	}
 
-#if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
-	char* emptyEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=lib-armhf"), nullptr };
+	char* emptyEnv[] = { nullptr };
 
-	if (0 != posix_spawn_file_actions_addchdir_np(&fileActions, FS::GetLibPath().c_str())) {
-		Sys::Error("failed posix_spawn_file_actions_addchdir");
+#if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
+	char* libEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=libs-linux-armhf"), nullptr };
+
+	if (flags.has(VmFlag::UseArmhfMultiarch)) {
+		if (0 != posix_spawn_file_actions_addchdir_np(&fileActions, FS::GetLibPath().c_str())) {
+			Sys::Error("failed posix_spawn_file_actions_addchdir");
+		}
 	}
 #else
-	char* emptyEnv[] = { nullptr };
+	char* libEnv[] = { nullptr };
 #endif
 
 	// By default, the child process gets an empty environment for sandboxing.
 	// When Box64 emulation is used, the child needs to inherit the parent's
 	// environment so Box64 can find its configuration (e.g. ~/.box64rc, HOME)
 	// and honor settings like BOX64_DYNAREC_PERFMAP.
-	char** envp = flags.has(VmFlag::InheritEnvironment) ? environ : emptyEnv;
+	char** envp = flags.has(VmFlag::InheritEnvironment) ? environ : 
+		flags.has(VmFlag::UseArmhfMultiarch) ? libEnv : emptyEnv;
 	pid_t pid;
 	int err = posix_spawn(&pid, args[0], &fileActions, nullptr, const_cast<char* const*>(args), envp);
 	posix_spawn_file_actions_destroy(&fileActions);
@@ -482,7 +488,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	constexpr bool useBox64 = false;
 #endif // !defined(DAEMON_NACL_BOX64_EMULATION)
 
-#if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+#if defined(YOKAI_ARCH_ARM64)
 	bool armhfSupported = false;
 
 	switch (CheckExeSupport())
@@ -501,11 +507,13 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 			break;
 	}
 
+#if defined(DAEMON_NACL_BOX64_EMULATION)
 	if (armhfSupported) {
 		Log::Notice("Preferring multiarch over Box64 emulation.");
 		useBox64 = false;
 	}
-#endif // defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+#endif // !defined(DAEMON_NACL_BOX64_EMULATION)
+#endif // defined(YOKAI_ARCH_ARM64)
 
 	std::string arch = (useBox64 || i686ForceAmd64) ? "amd64" : DAEMON_NACL_ARCH_STRING;
 
@@ -698,6 +706,12 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	if (inheritEnvironment) {
 		flags.set(VmFlag::InheritEnvironment);
 	}
+
+#if defined(YOKAI_ARCH_ARM64)
+	if (armhfSupported) {
+		flags.set(VmFlag::UseArmhfMultiarch);
+	}
+#endif // defined(YOKAI_ARCH_ARM64)
 
 	return InternalLoadModule(std::move(pair), args.data(), true, std::move(stderrRedirect), flags);
 }
