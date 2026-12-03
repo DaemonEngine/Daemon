@@ -51,7 +51,7 @@ function(daemon_detect_nacl_arch target_arch)
 		endif()
 
 		set(armhf_usage "arm64" "armel")
-		set(box64_usage "ppc64el" "riscv64" "loong64")
+		set(box64_usage "arm64" "ppc64el" "riscv64" "loong64")
 
 		if ("${target_arch}" IN_LIST armhf_usage)
 			# Load 32-bit armhf nexe on 64-bit arm64 engine on Linux with multiarch.
@@ -60,10 +60,6 @@ function(daemon_detect_nacl_arch target_arch)
 		endif()
 
 		if ("${target_arch}" IN_LIST box64_usage)
-			# Note: currently you must manually install alongside the engine the NaCl runtime
-			# files from the linux-amd64-default deps package:
-			# - nacl_loader, renamed to nacl_loader-amd64
-			# - irt-core_amd64.nexe
 			option(DAEMON_NACL_BOX64_EMULATION "Use Box64 to emulate x86_64 NaCl loader on unsupported platforms" ON)
 
 			if (DAEMON_NACL_BOX64_EMULATION)
@@ -73,10 +69,7 @@ function(daemon_detect_nacl_arch target_arch)
 				add_definitions(-DDAEMON_NACL_BOX64_EMULATION)
 			endif()
 		elseif ("${target_arch}" STREQUAL "arm64")
-			# Temporary HACK so that arm64 box64 is testable until it's added to the deps package
-			# Don't add it to the "nacl architecture list" or there will be a failed attempt to copy the loader.
-			# Must install NaCl runtime manually as described above.
-			option(DAEMON_NACL_BOX64_EMULATION "Use Box64 to emulate x86_64 NaCl loader on unsupported platforms" OFF)
+			option(DAEMON_NACL_BOX64_EMULATION "Use Box64 to emulate x86_64 NaCl loader on unsupported platforms" ON)
 			if (DAEMON_NACL_BOX64_EMULATION)
 				add_definitions(-DDAEMON_NACL_BOX64_EMULATION)
 			endif()
