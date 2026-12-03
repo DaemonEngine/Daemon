@@ -371,7 +371,7 @@ enum class ExeSupport
 static ExeSupport CheckExeSupport()
 {
 	std::string probe = FS::Path::Build(
-		FS::Path::Build(FS::GetLibPath(), libs_linux_armhf), libld_linux_armhf);
+	FS::Path::Build(FS::GetLibPath(), libs_linux_armhf), libld_linux_armhf);
 	char *const argv[] = {
 		const_cast<char *>(probe.c_str()),
 		nullptr,
@@ -443,7 +443,8 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 #endif // !defined(DAEMON_NACL_BOX64_EMULATION)
 
 #if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
-	bool armhfSupported;
+	bool armhfSupported = false;
+
 	switch (CheckExeSupport())
 	{
 		case ExeSupport::Supported:
@@ -453,12 +454,10 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 
 		case ExeSupport::Unsupported:
 			Log::Notice("Unsupported multiarch.");
-			armhfSupported = false;
 			break;
 
 		case ExeSupport::Unknown:
 			Log::Warn("Cannot determine multiarch support.");
-			armhfSupported = false;
 			break;
 	}
 
