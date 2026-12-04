@@ -94,6 +94,16 @@ static Cvar::Cvar<std::string> vm_box64_path(
 	"Path to the box64 binary for NaCl emulation (empty = use provided one or search PATH if missing)",
 	Cvar::NONE, "");
 
+static Cvar::Cvar<bool> vm_box64_force(
+	"vm.box64.force",
+	"Force usage of box64 when supported",
+	Cvar::NONE, false);
+
+static Cvar::Cvar<bool> vm_box64_dynarec(
+	"vm.box64.dynarec",
+	"Use box64 dynamic recompiler",
+	Cvar::NONE, true);
+
 // Resolve box64 binary path by looking for a provided one or searching PATH if not explicitly set.
 static std::string ResolveBox64Path(std::string naclPath) {
 	std::string requestedPath = vm_box64_path.Get();
@@ -109,7 +119,7 @@ static std::string ResolveBox64Path(std::string naclPath) {
 		std::string providedPath = FS::Path::Build(naclPath, "box64");
 
 		if (FS::RawPath::FileExists(providedPath)) {
-			const std::string libs_linux_amd64 = "libs-linux-amd64";
+			const std::string libs_linux_amd64 = "nacllibs-linux-amd64";
 			const std::string libgcc_linux_amd64 = "libgcc_s.so.1";
 
 			std::string libsDirPath = FS::Path::Build(naclPath, libs_linux_amd64);
@@ -177,6 +187,47 @@ static Cvar::Cvar<bool> vm_nacl_qualification(
 	Cvar::INIT, true);
 #endif // defined(DAEMON_NACL_RUNTIME_ENABLED)
 
+enum class VmFlag : std::uint32_t {
+	InheritEnvironment = 1u << 0,
+	UseArmhfMultiarch = 1u << 1,
+};
+
+class VmFlags {
+public:
+	using underlying_type = std::uint32_t;
+
+	constexpr VmFlags() = default;
+
+	constexpr VmFlags(VmFlag flag)
+		: bits_(static_cast<underlying_type>(flag)) {}
+
+	constexpr bool has(VmFlag flag) const noexcept {
+		const auto bit = static_cast<underlying_type>(flag);
+		return (bits_ & bit) != 0;
+	}
+
+	constexpr void set(VmFlag flag) noexcept {
+		bits_ |= static_cast<underlying_type>(flag);
+	}
+
+	constexpr void clear(VmFlag flag) noexcept {
+		bits_ &= ~static_cast<underlying_type>(flag);
+	}
+
+	constexpr underlying_type bits() const noexcept {
+		return bits_;
+	}
+
+private:
+	underlying_type bits_ = 0;
+};
+
+constexpr VmFlags operator|(VmFlag a, VmFlag b) noexcept {
+	VmFlags result{a};
+	result.set(b);
+	return result;
+}
+
 namespace VM {
 
 #if defined(DAEMON_NACL_RUNTIME_LINUX)
@@ -223,7 +274,7 @@ static bool OnArm64()
 #endif
 
 // Platform-specific code to load a module
-static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::Socket, IPC::Socket> pair, const char* const* args, bool reserve_mem, FS::File stderrRedirect = FS::File(), bool inheritEnvironment = false)
+static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::Socket, IPC::Socket> pair, const char* const* args, bool reserve_mem, FS::File stderrRedirect = FS::File(), VmFlags flags = {})
 {
 #ifdef _WIN32
 	// Inherit the socket in the child process
@@ -291,7 +342,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 	startupInfo.cb = sizeof(startupInfo);
 	if (!CreateProcessW(nullptr, &wcmdline[0], nullptr, nullptr,
 	                    TRUE, CREATE_SUSPENDED | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW,
-	                    inheritEnvironment ? nullptr : emptyEnvironment,
+	                    flags.has(VmFlag::InheritEnvironment) ? nullptr : emptyEnvironment,
 	                    nullptr, &startupInfo, &processInfo)) {
 		CloseHandle(job);
 		Sys::Drop("VM: Could not create child process: %s", Sys::Win32StrError(GetLastError()));
@@ -331,21 +382,26 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 		Sys::Error("VM: failed to construct posix_spawn_file_actions_t");
 	}
 
-#if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
-	char* emptyEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=lib-armhf"), nullptr };
+	char* emptyEnv[] = { nullptr };
 
-	if (0 != posix_spawn_file_actions_addchdir_np(&fileActions, FS::GetLibPath().c_str())) {
-		Sys::Error("failed posix_spawn_file_actions_addchdir");
+#if defined(DAEMON_NACL_RUNTIME_LINUX) && defined(YOKAI_ARCH_ARM64)
+	char* libEnv[] = { const_cast<char*>("LD_LIBRARY_PATH=nacllibs-linux-armhf"), nullptr };
+
+	if (flags.has(VmFlag::UseArmhfMultiarch)) {
+		if (0 != posix_spawn_file_actions_addchdir_np(&fileActions, FS::GetLibPath().c_str())) {
+			Sys::Error("failed posix_spawn_file_actions_addchdir");
+		}
 	}
 #else
-	char* emptyEnv[] = { nullptr };
+	char* libEnv[] = { nullptr };
 #endif
 
 	// By default, the child process gets an empty environment for sandboxing.
 	// When Box64 emulation is used, the child needs to inherit the parent's
 	// environment so Box64 can find its configuration (e.g. ~/.box64rc, HOME)
 	// and honor settings like BOX64_DYNAREC_PERFMAP.
-	char** envp = inheritEnvironment ? environ : emptyEnv;
+	char** envp = flags.has(VmFlag::InheritEnvironment) ? environ : 
+		flags.has(VmFlag::UseArmhfMultiarch) ? libEnv : emptyEnv;
 	pid_t pid;
 	int err = posix_spawn(&pid, args[0], &fileActions, nullptr, const_cast<char* const*>(args), envp);
 	posix_spawn_file_actions_destroy(&fileActions);
@@ -358,8 +414,8 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 }
 
 #if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
-static const char libs_linux_armhf[] = "lib-armhf";
-static const char libld_linux_armhf[] = "ld-linux-armhf";
+static const char nacllibs_linux_armhf[] = "nacllibs-linux-armhf";
+static const char libld_linux_armhf[] = "ld-linux-armhf.so.3";
 
 enum class ExeSupport
 {
@@ -371,7 +427,7 @@ enum class ExeSupport
 static ExeSupport CheckExeSupport()
 {
 	std::string probe = FS::Path::Build(
-		FS::Path::Build(FS::GetLibPath(), libs_linux_armhf), libld_linux_armhf);
+	FS::Path::Build(FS::GetLibPath(), nacllibs_linux_armhf), libld_linux_armhf);
 	char *const argv[] = {
 		const_cast<char *>(probe.c_str()),
 		nullptr,
@@ -401,7 +457,7 @@ static ExeSupport CheckExeSupport()
 		return ExeSupport::Unsupported;
 
 	case ENOENT:
-		Log::Warn("Multiarch probe returned ENOENT: is install missing %s?", libs_linux_armhf);
+		Log::Warn("Multiarch probe returned ENOENT: is install missing %s?", nacllibs_linux_armhf);
 		return ExeSupport::Unknown;
 
 	default:
@@ -442,31 +498,35 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 	constexpr bool useBox64 = false;
 #endif // !defined(DAEMON_NACL_BOX64_EMULATION)
 
-#if defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
-	bool armhfSupported;
-	switch (CheckExeSupport())
+#if defined(YOKAI_ARCH_ARM64)
+	bool armhfSupported = false;
+
+	if (!vm_box64_force.Get())
 	{
-		case ExeSupport::Supported:
-			Log::Notice("Working multiarch support.");
-			armhfSupported = true;
-			break;
+		switch (CheckExeSupport())
+		{
+			case ExeSupport::Supported:
+				Log::Notice("Working multiarch support.");
+				armhfSupported = true;
+				break;
 
-		case ExeSupport::Unsupported:
-			Log::Notice("Unsupported multiarch.");
-			armhfSupported = false;
-			break;
+			case ExeSupport::Unsupported:
+				Log::Notice("Unsupported multiarch.");
+				break;
 
-		case ExeSupport::Unknown:
-			Log::Warn("Cannot determine multiarch support.");
-			armhfSupported = false;
-			break;
+			case ExeSupport::Unknown:
+				Log::Warn("Cannot determine multiarch support.");
+				break;
+		}
 	}
 
+#if defined(DAEMON_NACL_BOX64_EMULATION)
 	if (armhfSupported) {
 		Log::Notice("Preferring multiarch over Box64 emulation.");
 		useBox64 = false;
 	}
-#endif // defined(YOKAI_ARCH_ARM64) && defined(DAEMON_NACL_BOX64_EMULATION)
+#endif // !defined(DAEMON_NACL_BOX64_EMULATION)
+#endif // defined(YOKAI_ARCH_ARM64)
 
 	std::string arch = (useBox64 || i686ForceAmd64) ? "amd64" : DAEMON_NACL_ARCH_STRING;
 
@@ -520,6 +580,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 #if defined(DAEMON_NACL_BOX64_EMULATION)
 	if (useBox64) {
 		box64Path = ResolveBox64Path(naclPath);
+		Sys::SetEnv("BOX64_DYNAREC", vm_box64_dynarec.Get() ? "1" : "0");
 		Log::Notice("Using Box64 emulator: %s", box64Path);
 		args.push_back(box64Path.c_str());
 		inheritEnvironment = true;
@@ -654,7 +715,19 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 		Log::Notice("Using loader args: %s", commandLine.c_str());
 	}
 
-	return InternalLoadModule(std::move(pair), args.data(), true, std::move(stderrRedirect), inheritEnvironment);
+	VmFlags flags;
+
+	if (inheritEnvironment) {
+		flags.set(VmFlag::InheritEnvironment);
+	}
+
+#if defined(YOKAI_ARCH_ARM64)
+	if (armhfSupported) {
+		flags.set(VmFlag::UseArmhfMultiarch);
+	}
+#endif // defined(YOKAI_ARCH_ARM64)
+
+	return InternalLoadModule(std::move(pair), args.data(), true, std::move(stderrRedirect), flags);
 }
 #endif // DAEMON_NACL_RUNTIME_ENABLED
 

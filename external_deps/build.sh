@@ -30,6 +30,7 @@ OGG_BASEURL='https://downloads.xiph.org/releases/ogg'
 VORBIS_BASEURL='https://downloads.xiph.org/releases/vorbis'
 OPUS_BASEURL='https://downloads.xiph.org/releases/opus'
 OPUSFILE_BASEURL='https://downloads.xiph.org/releases/opus'
+BOX64_BASEURL='https://api.github.com/repos/ptitSeb/box64/zipball'
 NACLSDK_BASEURL='https://dl.unvanquished.net/mirror/storage.googleapis.com/nativeclient-mirror/nacl/nacl_sdk'
 # No index.
 NACLRUNTIME_BASEURL='https://github.com/DaemonEngine/native_client/archive/refs/tags'
@@ -55,6 +56,7 @@ OGG_VERSION=1.3.6
 VORBIS_VERSION=1.3.7
 OPUS_VERSION=1.6.1
 OPUSFILE_VERSION=0.12
+BOX64_REVISION='76a690cf67ccdfd45900751873d972954001b12c'
 NACLSDK_VERSION=44.0.2403.155
 NACLRUNTIME_VERSION=20261026
 NCURSES_VERSION=6.6
@@ -103,6 +105,14 @@ extract() {
 		# Some Windows NaCl SDK packages have incorrect symlinks, so use
 		# cygtar to extract them.
 		"${SCRIPT_DIR}/cygtar.py" -xjf "${archive_file}" -C "${extract_dir}"
+		;;
+	*.deb)
+		(
+			cd "${extract_dir}"
+			ar x "${archive_file}"
+		)
+		local data_archive_file="$(find "${extract_dir}" -type f -name 'data.tar.*')"
+		extract "${data_archive_file}" "${extract_dir}/data"
 		;;
 	*.dmg)
 		local dmg_temp_dir="$(mktemp -d)"
@@ -232,6 +242,49 @@ cmake_build() {
 		cmake_args+=(-DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN}")
 	fi
 
+	# Such explicit CMAKE_SYSTEM_* setting for cross-compilation
+	# and feature detection is required by Opus and JPEG.
+
+	case "${PLATFORM}" in
+	windows-*-*)
+		local cmake_system_name='Windows'
+		;;
+	macos-*-*)
+		local cmake_system_name='Darwin'
+		;;
+	linux-*-*)
+		local cmake_system_name='Linux'
+		;;
+	*)
+		# Other platforms can build but we need to explicitly
+		# set CMAKE_SYSTEM_NAME for CMAKE_CROSSCOMPILING to be set
+		# and CMAKE_SYSTEM_PROCESSOR to not be ignored by cmake.
+		log ERROR 'Unsupported system for CMake build'
+		;;
+	esac
+
+	cmake_args+=(-DCMAKE_SYSTEM_NAME="${cmake_system_name}")
+
+	case "${PLATFORM}" in
+	*-amd64-*)
+		local cmake_system_processor='x86_64'
+		;;
+	*-i686-*)
+		local cmake_system_processor='i386'
+		;;
+	*-arm64-*)
+		local cmake_system_processor='aarch64'
+		;;
+	*-armhf-*)
+		local cmake_system_processor='arm'
+		;;
+	*)
+		log ERROR 'Unsupported architecture for CMake build'
+		;;
+	esac
+
+	cmake_args+=(-DCMAKE_SYSTEM_PROCESSOR="${cmake_system_processor}")
+
 	# Check for ${@} not being empty to workaround a macOS bash limitation.
 	if [ -n "${1:-}" ]
 	then
@@ -276,7 +329,7 @@ build_native-pkgconfig() {
 # As a host-mode native dependency it must be provided by the system when compiling.
 build_native-nasm() {
 	case "${PLATFORM}" in
-	macos-*-*)
+	macos-amd64-*)
 		local dir_name="nasm-${NASM_VERSION}"
 		local archive_name="${dir_name}-macosx.zip"
 
@@ -712,43 +765,21 @@ build_jpeg() {
 
 	"${download_only}" && return
 
-	case "${PLATFORM}" in
-	windows-*-*)
-		local SYSTEM_NAME='Windows'
-		;;
-	macos-*-*)
-		local SYSTEM_NAME='Darwin'
-		;;
-	linux-*-*)
-		local SYSTEM_NAME='Linux'
-		;;
-	*)
-		# Other platforms can build but we need to explicitly
-		# set CMAKE_SYSTEM_NAME for CMAKE_CROSSCOMPILING to be set
-		# and CMAKE_SYSTEM_PROCESSOR to not be ignored by cmake.
-		log ERROR 'Unsupported platform for JPEG'
-		;;
-	esac
-
 	local jpeg_cmake_args=(-DREQUIRE_SIMD=ON)
 
 	case "${PLATFORM}" in
 	*-amd64-*)
-		local SYSTEM_PROCESSOR='x86_64'
 		# Ensure NASM is available
 		nasm --help >/dev/null
 		;;
 	*-i686-*)
-		local SYSTEM_PROCESSOR='i386'
 		# Ensure NASM is available
 		nasm --help >/dev/null
 		;;
 	*-arm64-*)
-		local SYSTEM_PROCESSOR='aarch64'
 		jpeg_cmake_args+=(-DNEON_INTRINSICS=ON)
 		;;
 	*-armhf-*)
-		local SYSTEM_PROCESSOR='arm'
 		jpeg_cmake_args+=(-DNEON_INTRINSICS=ON)
 		;;
 	*)
@@ -775,8 +806,6 @@ build_jpeg() {
 		-DHAVE_THREAD_LOCAL=0 \
 		-DENABLE_SHARED="${LIBS_SHARED}" \
 		-DENABLE_STATIC="${LIBS_STATIC}" \
-		-DCMAKE_SYSTEM_NAME="${SYSTEM_NAME}" \
-		-DCMAKE_SYSTEM_PROCESSOR="${SYSTEM_PROCESSOR}" \
 		-DWITH_JPEG8=1 \
 		-DWITH_TURBOJPEG=0 \
 		"${jpeg_cmake_args[@]}"
@@ -979,19 +1008,42 @@ build_opus() {
 		;;
 	esac
 
+	# While the PRESUME wording seems to imply that MAY_HAVE (runtime detection)
+	# can be set to OFF, it appears that on macos-arm64 we cannot do
+	#   -DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON
+	# so we better enable the MAY_HAVE definitions, at least for includes
+	# being done properly, otherwise we get that on macos-arm64:
+	# 
+	#   src/opus_encoder.c:1110:11: error: 
+	#        call to undeclared function 'celt_inner_prod_neon';
+	#        ISO C99 and later do not support implicit function
+	#        declarations [-Wimplicit-function-declaration]
+	#   1110 |    return celt_inner_prod(pcm, pcm, len, arch)/len;
+	#        |           ^
+	#   celt/arm/pitch_arm.h:53:58: note: 
+	#        expanded from macro 'celt_inner_prod'
+	#     53 | #   define celt_inner_prod(x, y, N, arch) ((void)(arch), celt_inner_prod_neon(x, y, N))
+	#        |                                                          ^
+	#
+	# Bookworm correctly builds opus with the MAY_HAVE_SSE4_1
+	# and MAY_HAVE_AVX2 so we can enable them, but we should
+	# not PRESUME them, as we only require SSE and SSE2.
 	case "${PLATFORM}" in
 	*-i686-*|*-amd64-*)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=OFF -DOPUS_X86_PRESUME_SSE=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=OFF -DOPUS_X86_PRESUME_SSE2=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=OFF -DOPUS_X86_PRESUME_SSE4_1=OFF)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=OFF -DOPUS_X86_PRESUME_AVX2=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=ON -DOPUS_X86_PRESUME_SSE=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=ON -DOPUS_X86_PRESUME_SSE2=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=ON -DOPUS_X86_PRESUME_SSE4_1=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=ON -DOPUS_X86_PRESUME_AVX2=OFF)
 		;;
 	*-armhf-*|*-arm64-*)
-		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON)
+		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=ON -DOPUS_PRESUME_NEON=ON)
 		;;
 	esac
 
 	cd "${dir_name}"
+
+	# Runtime CPU feature detection isn't listed as implemented for macOS but it builds.
+	sed -e 's/|FreeBSD/&|Darwin/' -i.orig cmake/OpusFunctions.cmake
 
 	cmake_build \
 		-DOPUS_BUILD_PROGRAMS=OFF \
@@ -1012,6 +1064,8 @@ build_opusfile() {
 
 	cd "${dir_name}"
 
+	# The old configure script doesn't recognize the arm64 prefix.
+	HOST="${HOST/arm64-apple/aarch64-apple}" \
 	configure_build \
 		--disable-http
 }
@@ -1038,6 +1092,40 @@ build_ncurses() {
 		--enable-widec \
 		--with-terminfo-dirs=/etc/terminfo:/lib/terminfo \
 		--with-default-terminfo-dir=/usr/share/terminfo
+}
+
+# Build box64
+build_box64() {
+	local dir_name="ptitSeb-box64-${BOX64_REVISION:0:7}"
+	local archive_name="box64-${BOX64_REVISION}.zip"
+
+	download_extract box64 "${archive_name}" \
+		"${BOX64_BASEURL}/${BOX64_REVISION}"
+
+	"${download_only}" && return
+
+	cd "${dir_name}"
+
+	local box64_cmake_args=()
+
+	box64_cmake_args+=(-DNO_CONF_INSTALL=ON)
+	box64_cmake_args+=(-DNO_LIB_INSTALL=ON)
+	box64_cmake_args+=(-DBOX32=OFF)
+
+	case "${PLATFORM}" in
+	*-arm64-*)
+		box64_cmake_args+=(-DARM64=ON)
+		box64_cmake_args+=(-DARM_DYNAREC=ON)
+		;;
+	*)
+		log ERROR 'Unsupported architecture for box64'
+		;;
+	esac
+
+	cmake_build \
+		"${box64_cmake_args[@]}"
+
+	smart_copy "${PREFIX}/bin/box64" "${PREFIX}/box64"
 }
 
 # "Builds" (downloads) the WASI SDK
@@ -1165,17 +1253,50 @@ build_naclsdk() {
 
 # For linux-arm64
 naclruntime_vendor_libc() {
-	mkdir -p "${PREFIX}/lib-armhf"
-	# HACK: assume Debian paths
-	# TODO: are all of them really needed? Just copied what we got from the PNaCl SDK, except
-	#       libstdc++ since the loader is now built with -static-libstdc++.
-	smart_copy -R /usr/lib/arm-linux-gnueabihf/{ld-linux-armhf.so.3,libc.so.6,libgcc_s.so.1,libm.so.6,libpthread.so.0,librt.so.1} "${PREFIX}/lib-armhf/."
-	# Copy the library loader instead of renaming it because there may still be some
-	# references to ld-linux-armhf.so.3 in binaries.
-	smart_copy "${PREFIX}/lib-armhf/ld-linux-armhf.so.3" "${PREFIX}/lib-armhf/ld-linux-armhf"
-	# We can't use patchelf or 'nacl_helper_bootstrap nacl_loader' will complain:
-	#   bootstrap_helper: nacl_loader: ELF file has unreasonable e_phnum=13
-	sed -e 's|/lib/ld-linux-armhf.so.3|lib-armhf/ld-linux-armhf|' -i "${PREFIX}/nacl_loader"
+	local libc_target="${1}"
+
+	case "${libc_target}" in
+	'linux-armhf')
+		# From Trixie
+		local glibc_baseurl='http://ftp.cl.debian.org/debian/pool/main/g/glibc'
+		local glibc_archive='libc6_2.41-12+deb13u5_armhf.deb'
+
+		local libgcc_baseurl='http://ftp.debian.org/debian/pool/main/g/gcc-14'
+		local libgcc_archive='libgcc-s1_14.2.0-19_armhf.deb'
+
+		download_extract debian-glibc-armhf "${glibc_archive}" \
+			"${glibc_baseurl}/${glibc_archive}"
+
+		download_extract debian-libgcc-armhf "${libgcc_archive}" \
+			"${libgcc_baseurl}/${libgcc_archive}"
+
+		"${download_only}" && return
+
+		local lib_dir="${PREFIX}/nacllibs-linux-armhf"
+		mkdir -p "${lib_dir}"
+		smart_copy -R \
+			"${BUILD_DIR}/debian-glibc-armhf/data/usr/lib/arm-linux-gnueabihf/"{ld-linux-armhf.so.3,libc.so.6} \
+			"${BUILD_DIR}/debian-libgcc-armhf/data/usr/lib/arm-linux-gnueabihf/libgcc_s.so.1" \
+			"${lib_dir}/."
+		patchelf --set-interpreter "nacllibs-linux-armhf/ld-linux-armhf.so.3" "${PREFIX}/nacl_loader-linux-armhf"
+		;;
+	'linux-box64')
+		# From Trixie
+		local libgcc_baseurl='http://ftp.debian.org/debian/pool/main/g/gcc-14'
+		local libgcc_archive='libgcc-s1_14.2.0-19_amd64.deb'
+
+		download_extract debian-libgcc "${libgcc_archive}" \
+			"${libgcc_baseurl}/${libgcc_archive}"
+
+		"${download_only}" && return
+
+		local lib_dir="${PREFIX}/nacllibs-linux-amd64"
+		mkdir -p "${lib_dir}"
+		smart_copy -R \
+			"${BUILD_DIR}/debian-libgcc/data/usr/lib/x86_64-linux-gnu/libgcc_s.so.1" \
+			"${lib_dir}/."
+		;;
+	esac
 }
 
 # Tool for building Native Client
@@ -1198,31 +1319,25 @@ build_naclruntime() {
 	fi
 
 	case "${PLATFORM}" in
-	linux-amd64-*)
-		naclruntime_impl linux-amd64-default linux x86-64
-		;;
-	linux-i686-*)
-		naclruntime_impl linux-i686-default linux x86-32
-		;;
-	linux-armhf-*)
-		naclruntime_impl linux-armhf-default linux arm
+	linux-amd64-*|linux-i686-*|linux-armhf-*)
+		naclruntime_impl "${PLATFORM}"
 		;;
 	linux-arm64-*)
-		naclruntime_impl linux-armhf-default linux arm
-		naclruntime_vendor_libc
+		naclruntime_impl linux-armhf-default
+		naclruntime_vendor_libc linux-armhf
 
-		# Later after making binary names distinguishable we can add the box64 alternative:
-		# naclruntime_impl linux-amd64-default linux x86-64
+		naclruntime_impl linux-amd64-default
+		naclruntime_vendor_libc linux-box64
 		;;
 	macos-*-*)
-		naclruntime_impl macos-amd64-default mac x86-64
+		naclruntime_impl macos-amd64-default
 		;;
 	windows-amd64-*)
-		naclruntime_msvc_impl amd64 ''
+		naclruntime_msvc_impl "${PLATFORM}"
 		;;
 	windows-i686-*)
-		naclruntime_msvc_impl amd64 '-amd64'
-		naclruntime_msvc_impl i686 ''
+		naclruntime_msvc_impl windows-amd64-msvc
+		naclruntime_msvc_impl "${PLATFORM}"
 		;;
 	*)
 		log ERROR 'Unsupported platform for naclruntime'
@@ -1231,9 +1346,34 @@ build_naclruntime() {
 }
 
 naclruntime_impl() {
-	local target_platform="${1}"
-	local scons_os="${2}"
-	local scons_arch="${3}"
+	local nacl_platform="${1}"
+	local nacl_system="$(cut -f1 -d- <<< "${nacl_platform}")"
+	local nacl_arch="$(cut -f2 -d- <<< "${nacl_platform}")"
+	local nacl_target="${nacl_system}-${nacl_arch}"
+
+	case "${nacl_system}" in
+	macos)
+		local scons_os='mac'
+		;;
+	windows)
+		local scons_os='win'
+		;;
+	*)
+		local scons_os="${nacl_system}"
+		;;
+	esac
+
+	case "${nacl_arch}" in
+	amd64)
+		local scons_arch='x86-64'
+		;;
+	i686)
+		local scons_arch='x86-32'
+		;;
+	armhf)
+		local scons_arch='arm'
+		;;
+	esac
 
 	local dir_name="native_client-${NACLRUNTIME_VERSION}"
 	local archive_name="naclruntime_${NACLRUNTIME_VERSION}.tar.gz"
@@ -1248,36 +1388,37 @@ naclruntime_impl() {
 	(
 		# I don't think SCons uses any variables other than PATH, so this is not necessary, but
 		# just to be sure...
-		"setup_${target_platform}"
+		"setup_${nacl_platform}"
 
 		scons --mode="opt-${scons_os},nacl_irt" platform="${scons_arch}" \
 			--no-clang saigo=1 saigo_newlib_dir="${saigo_dir}" \
 			werror=0 sysinfo=0 sel_ldr irt_core
 
-		cp "scons-out/opt-${scons_os}-${scons_arch}/staging/sel_ldr" "${PREFIX}/nacl_loader"
+		cp "scons-out/opt-${scons_os}-${scons_arch}/staging/sel_ldr" "${PREFIX}/nacl_loader-${nacl_target}"
 		if [ -f "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" ]
 		then
-			cp "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" "${PREFIX}/nacl_helper_bootstrap"
+			cp "scons-out/opt-linux-${scons_arch}/staging/nacl_helper_bootstrap" "${PREFIX}/nacl_helper_bootstrap-${nacl_target}"
 		fi
-		local target_arch="$(cut -d- -f2 <<< "${target_platform}")"
-		"${saigo_dir}/bin/nacl-strip" "scons-out/nacl_irt-${scons_arch}/staging/irt_core.nexe" -o "${PREFIX}/irt_core-${target_arch}.nexe"
+		"${saigo_dir}/bin/nacl-strip" "scons-out/nacl_irt-${scons_arch}/staging/irt_core.nexe" -o "${PREFIX}/irt_core-${nacl_arch}.nexe"
 	)
 }
 
 naclruntime_msvc_impl() {
-	local arch="${1}"
-	local loader_suffix="${2}"
+	local nacl_platform="${1}"
+	local nacl_system="$(cut -f1 -d- <<< "${nacl_platform}")"
+	local nacl_arch="$(cut -f2 -d- <<< "${nacl_platform}")"
+	local nacl_target="${nacl_system}-${nacl_arch}"
 
-	local archive_basename="naclruntime-windows-${arch}_${NACLRUNTIME_VERSION}"
+	local archive_basename="naclruntime-${nacl_target}_${NACLRUNTIME_VERSION}"
 	local archive_name="${archive_basename}.zip"
 
 	download_extract naclruntime "${archive_name}" \
 		"${NACLRUNTIME_MSVC_BASEURL}/download/v${NACLRUNTIME_VERSION}/${archive_name}"
 	"${download_only}" && return
 
-	cp "${archive_basename}/sel_ldr.exe" "${PREFIX}/bin/nacl_loader${loader_suffix}.exe"
+	cp "${archive_basename}/sel_ldr.exe" "${PREFIX}/bin/nacl_loader-${nacl_target}.exe"
 	local saigo_dir="${WORK_DIR}/saigosdk-${NATIVE_SYS}_${SAIGOSDK_VERSION}"
-	"${saigo_dir}/bin/nacl-strip" "${archive_basename}/irt_core.nexe" -o "${PREFIX}/bin/irt_core-${arch}.nexe"
+	"${saigo_dir}/bin/nacl-strip" "${archive_basename}/irt_core.nexe" -o "${PREFIX}/bin/irt_core-${nacl_arch}.nexe"
 }
 
 # Check for DLL dependencies on MinGW stuff. For MSVC platforms this is bad because it should work
@@ -1496,7 +1637,7 @@ common_setup() {
 	if "${GLOBAL_SETUP_ONCE:-true}"
 	then
 		DOWNLOAD_DIR="${WORK_DIR}/download_cache"
-		PKG_BASEDIR="${PLATFORM}_${DEPS_VERSION}"
+		PKG_BASEDIR="daemondeps-${PLATFORM}_${DEPS_VERSION}"
 		PKG_TARBALL="${PKG_BASEDIR}.tar.xz"
 		BUILD_BASEDIR="build-${PKG_BASEDIR}"
 		BUILD_DIR="${WORK_DIR}/${BUILD_BASEDIR}"
@@ -1680,9 +1821,17 @@ setup_macos() {
 # Set up environment for 64-bit amd64 macOS
 setup_macos-amd64-default() {
 	setup_default
-	MACOS_ARCH=x86_64
+	MACOS_ARCH='x86_64'
 	# OpenAL requires 10.14.
 	MACOS_VERSION='10.14'
+	setup_macos
+}
+
+# Set up environment for 64-bit arm64 macOS
+setup_macos-arm64-default() {
+	setup_default
+	MACOS_ARCH='arm64'
+	MACOS_VERSION='11.7'
 	setup_macos
 }
 
@@ -1731,7 +1880,10 @@ all_windows_amd64_mingw_packages="${base_windows_amd64_mingw_packages}"
 base_windows_i686_mingw_packages="${base_windows_amd64_mingw_packages}"
 all_windows_i686_mingw_packages="${base_windows_amd64_mingw_packages}"
 
-base_macos_amd64_default_packages='native-pkgconfig native-nasm native-scons gmp nettle sdl3 glew png jpeg webp openal ogg vorbis opus opusfile naclruntime naclsdk'
+base_macos_arm64_default_packages='native-pkgconfig native-scons gmp nettle sdl3 glew png jpeg webp openal ogg vorbis opus opusfile naclruntime naclsdk'
+all_macos_arm64_default_packages="${base_macos_arm64_default_packages}"
+
+base_macos_amd64_default_packages="native-nasm ${base_macos_arm64_default_packages}"
 all_macos_amd64_default_packages="${base_macos_amd64_default_packages}"
 
 base_linux_i686_default_packages='native-scons sdl3 naclruntime'
@@ -1740,15 +1892,15 @@ all_linux_i686_default_packages='native-scons zlib gmp nettle curl sdl3 glew png
 base_linux_amd64_default_packages="${base_linux_i686_default_packages} naclsdk"
 all_linux_amd64_default_packages="${all_linux_i686_default_packages} naclsdk"
 
-base_linux_arm64_default_packages='sdl3 naclruntime'
-all_linux_arm64_default_packages='zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile ncurses naclruntime'
+base_linux_armhf_default_packages='sdl3 naclruntime'
+all_linux_armhf_default_packages='zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile ncurses naclruntime'
 
-base_linux_armhf_default_packages="${base_linux_arm64_default_packages}"
-all_linux_armhf_default_packages="${all_linux_arm64_default_packages}"
+base_linux_arm64_default_packages="${base_linux_armhf_default_packages} box64"
+all_linux_arm64_default_packages="${all_linux_armhf_default_packages} box64"
 
 all_linux_platforms='linux-amd64-default linux-arm64-default linux-armhf-default linux-i686-default'
 all_windows_platforms='windows-amd64-mingw windows-amd64-msvc windows-i686-mingw windows-i686-msvc'
-all_macos_platforms='macos-amd64-default'
+all_macos_platforms='macos-amd64-default macos-arm64-default'
 all_platforms="${all_linux_platforms} ${all_windows_platforms} ${all_macos_platforms}"
 
 printHelp() {
@@ -1772,7 +1924,7 @@ printHelp() {
 	    all     linux windows macos
 
 	Packages:
-	    native-pkgconfig native-nasm native-scons zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile naclruntime naclsdk wasisdk wasmtime
+	    native-pkgconfig native-nasm native-scons zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile box64 naclruntime naclsdk wasisdk wasmtime
 
 	Virtual packages:
 	    base    build packages for pre-built binaries to be downloaded when building the game
@@ -1782,7 +1934,13 @@ printHelp() {
 	    wipe    remove products of build process, excepting download cache but INCLUDING installed files. Must be last
 	    download
 	            download and extract the prebuilt tarball like CMake does
-
+# Set up environment for 64-bit arm64 macOS
+setup_macos-arm64-default() {
+	setup_default
+	MACOS_ARCH='arm64'
+	MACOS_VERSION='11.7'
+	setup_macos
+}
 	Packages required for each platform:
 
 	windows-amd64-msvc:
@@ -1796,6 +1954,7 @@ printHelp() {
 	    all     same
 
 	macos-amd64-default:
+	macos-armd64-default:
 	    base    ${base_macos_amd64_default_packages}
 	    all     same
 
@@ -1808,9 +1967,12 @@ printHelp() {
 	    all     ${all_linux_i686_default_packages}
 
 	linux-arm64-default:
-	linux-armhf-default:
 	    base    ${base_linux_arm64_default_packages}
 	    all     ${all_linux_arm64_default_packages}
+
+	linux-armhf-default:
+	    base    ${base_linux_armhf_default_packages}
+	    all     ${all_linux_armhf_default_packages}
 
 	EOF
 

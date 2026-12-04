@@ -39,7 +39,7 @@ endmacro()
 
 # Version for the target-specific library and runtime dependencies package.
 # Can be auto-downloaded by CMake or built with build.sh.
-DefineVersionConstant(DEPS_VERSION 11)
+DefineVersionConstant(DEPS_VERSION 12)
 
 # Version for the host mode Saigo NaCl SDK package.
 # Can be auto-downloaded by CMake (when building NaCl gamelogic) or built with sdk-build.sh.
