@@ -30,6 +30,7 @@ OGG_BASEURL='https://downloads.xiph.org/releases/ogg'
 VORBIS_BASEURL='https://downloads.xiph.org/releases/vorbis'
 OPUS_BASEURL='https://downloads.xiph.org/releases/opus'
 OPUSFILE_BASEURL='https://downloads.xiph.org/releases/opus'
+BOX64_BASEURL='https://api.github.com/repos/ptitSeb/box64/zipball'
 NACLSDK_BASEURL='https://dl.unvanquished.net/mirror/storage.googleapis.com/nativeclient-mirror/nacl/nacl_sdk'
 # No index.
 NACLRUNTIME_BASEURL='https://github.com/DaemonEngine/native_client/archive/refs/tags'
@@ -55,6 +56,7 @@ OGG_VERSION=1.3.6
 VORBIS_VERSION=1.3.7
 OPUS_VERSION=1.6.1
 OPUSFILE_VERSION=0.12
+BOX64_REVISION='76a690cf67ccdfd45900751873d972954001b12c'
 NACLSDK_VERSION=44.0.2403.155
 NACLRUNTIME_VERSION=20261026
 NCURSES_VERSION=6.6
@@ -1040,6 +1042,40 @@ build_ncurses() {
 		--with-default-terminfo-dir=/usr/share/terminfo
 }
 
+# Build box64
+build_box64() {
+	local dir_name="ptitSeb-box64-${BOX64_REVISION:0:7}"
+	local archive_name="box64-${BOX64_REVISION}.zip"
+
+	download_extract box64 "${archive_name}" \
+		"${BOX64_BASEURL}/${BOX64_REVISION}"
+
+	"${download_only}" && return
+
+	cd "${dir_name}"
+
+	local box64_cmake_args=()
+
+	box64_cmake_args+=(-DNO_CONF_INSTALL=ON)
+	box64_cmake_args+=(-DNO_LIB_INSTALL=ON)
+	box64_cmake_args+=(-DBOX32=OFF)
+
+	case "${PLATFORM}" in
+	*-arm64-*)
+		box64_cmake_args+=(-DARM64=ON)
+		box64_cmake_args+=(-DARM_DYNAREC=ON)
+		;;
+	*)
+		log ERROR 'Unsupported architecture for box64'
+		;;
+	esac
+
+	cmake_build \
+		"${box64_cmake_args[@]}"
+
+	smart_copy "${PREFIX}/bin/box64" "${PREFIX}/box64"
+}
+
 # "Builds" (downloads) the WASI SDK
 build_wasisdk() {
 	case "${PLATFORM}" in
@@ -1772,7 +1808,7 @@ printHelp() {
 	    all     linux windows macos
 
 	Packages:
-	    native-pkgconfig native-nasm native-scons zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile naclruntime naclsdk wasisdk wasmtime
+	    native-pkgconfig native-nasm native-scons zlib gmp nettle curl sdl3 glew png jpeg webp openal ogg vorbis opus opusfile box64 naclruntime naclsdk wasisdk wasmtime
 
 	Virtual packages:
 	    base    build packages for pre-built binaries to be downloaded when building the game
