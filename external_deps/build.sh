@@ -998,19 +998,42 @@ build_opus() {
 		;;
 	esac
 
+	# While the PRESUME wording seems to imply that MAY_HAVE (runtime detection)
+	# can be set to OFF, it appears that on macos-arm64 we cannot do
+	#   -DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON
+	# so we better enable the MAY_HAVE definitions, at least for includes
+	# being done properly, otherwise we get that on macos-arm64:
+	# 
+	#   src/opus_encoder.c:1110:11: error: 
+	#        call to undeclared function 'celt_inner_prod_neon';
+	#        ISO C99 and later do not support implicit function
+	#        declarations [-Wimplicit-function-declaration]
+	#   1110 |    return celt_inner_prod(pcm, pcm, len, arch)/len;
+	#        |           ^
+	#   celt/arm/pitch_arm.h:53:58: note: 
+	#        expanded from macro 'celt_inner_prod'
+	#     53 | #   define celt_inner_prod(x, y, N, arch) ((void)(arch), celt_inner_prod_neon(x, y, N))
+	#        |                                                          ^
+	#
+	# Bookworm correctly builds opus with the MAY_HAVE_SSE4_1
+	# and MAY_HAVE_AVX2 so we can enable them, but we should
+	# not PRESUME them, as we only require SSE and SSE2.
 	case "${PLATFORM}" in
 	*-i686-*|*-amd64-*)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=OFF -DOPUS_X86_PRESUME_SSE=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=OFF -DOPUS_X86_PRESUME_SSE2=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=OFF -DOPUS_X86_PRESUME_SSE4_1=OFF)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=OFF -DOPUS_X86_PRESUME_AVX2=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=ON -DOPUS_X86_PRESUME_SSE=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=ON -DOPUS_X86_PRESUME_SSE2=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=ON -DOPUS_X86_PRESUME_SSE4_1=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=ON -DOPUS_X86_PRESUME_AVX2=OFF)
 		;;
 	*-armhf-*|*-arm64-*)
-		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON)
+		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=ON -DOPUS_PRESUME_NEON=ON)
 		;;
 	esac
 
 	cd "${dir_name}"
+
+	# Runtime CPU feature detection isn't listed as implemented for macOS but it builds.
+	sed -e 's/|FreeBSD/&|Darwin/' -i.orig cmake/OpusFunctions.cmake
 
 	cmake_build \
 		-DOPUS_BUILD_PROGRAMS=OFF \
