@@ -99,6 +99,11 @@ static Cvar::Cvar<bool> vm_box64_force(
 	"Force usage of box64 when supported",
 	Cvar::NONE, false);
 
+static Cvar::Cvar<bool> vm_box64_dynarec(
+	"vm.box64.dynarec",
+	"Use box64 dynamic recompiler",
+	Cvar::NONE, true);
+
 // Resolve box64 binary path by looking for a provided one or searching PATH if not explicitly set.
 static std::string ResolveBox64Path(std::string naclPath) {
 	std::string requestedPath = vm_box64_path.Get();
@@ -575,6 +580,7 @@ static std::pair<Sys::OSHandle, IPC::Socket> CreateNaClVM(std::pair<IPC::Socket,
 #if defined(DAEMON_NACL_BOX64_EMULATION)
 	if (useBox64) {
 		box64Path = ResolveBox64Path(naclPath);
+		Sys::SetEnv("BOX64_DYNAREC", vm_box64_dynarec.Get() ? "1" : "0");
 		Log::Notice("Using Box64 emulator: %s", box64Path);
 		args.push_back(box64Path.c_str());
 		inheritEnvironment = true;
