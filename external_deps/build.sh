@@ -232,6 +232,49 @@ cmake_build() {
 		cmake_args+=(-DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN}")
 	fi
 
+	# Such explicit CMAKE_SYSTEM_* setting for cross-compilation
+	# and feature detection is required by Opus and JPEG.
+
+	case "${PLATFORM}" in
+	windows-*-*)
+		local cmake_system_name='Windows'
+		;;
+	macos-*-*)
+		local cmake_system_name='Darwin'
+		;;
+	linux-*-*)
+		local cmake_system_name='Linux'
+		;;
+	*)
+		# Other platforms can build but we need to explicitly
+		# set CMAKE_SYSTEM_NAME for CMAKE_CROSSCOMPILING to be set
+		# and CMAKE_SYSTEM_PROCESSOR to not be ignored by cmake.
+		log ERROR 'Unsupported system for CMake build'
+		;;
+	esac
+
+	cmake_args+=(-DCMAKE_SYSTEM_NAME="${cmake_system_name}")
+
+	case "${PLATFORM}" in
+	*-amd64-*)
+		local cmake_system_processor='x86_64'
+		;;
+	*-i686-*)
+		local cmake_system_processor='i386'
+		;;
+	*-arm64-*)
+		local cmake_system_processor='aarch64'
+		;;
+	*-armhf-*)
+		local cmake_system_processor='arm'
+		;;
+	*)
+		log ERROR 'Unsupported architecture for CMake build'
+		;;
+	esac
+
+	cmake_args+=(-DCMAKE_SYSTEM_PROCESSOR="${cmake_system_processor}")
+
 	# Check for ${@} not being empty to workaround a macOS bash limitation.
 	if [ -n "${1:-}" ]
 	then
@@ -712,43 +755,21 @@ build_jpeg() {
 
 	"${download_only}" && return
 
-	case "${PLATFORM}" in
-	windows-*-*)
-		local SYSTEM_NAME='Windows'
-		;;
-	macos-*-*)
-		local SYSTEM_NAME='Darwin'
-		;;
-	linux-*-*)
-		local SYSTEM_NAME='Linux'
-		;;
-	*)
-		# Other platforms can build but we need to explicitly
-		# set CMAKE_SYSTEM_NAME for CMAKE_CROSSCOMPILING to be set
-		# and CMAKE_SYSTEM_PROCESSOR to not be ignored by cmake.
-		log ERROR 'Unsupported platform for JPEG'
-		;;
-	esac
-
 	local jpeg_cmake_args=(-DREQUIRE_SIMD=ON)
 
 	case "${PLATFORM}" in
 	*-amd64-*)
-		local SYSTEM_PROCESSOR='x86_64'
 		# Ensure NASM is available
 		nasm --help >/dev/null
 		;;
 	*-i686-*)
-		local SYSTEM_PROCESSOR='i386'
 		# Ensure NASM is available
 		nasm --help >/dev/null
 		;;
 	*-arm64-*)
-		local SYSTEM_PROCESSOR='aarch64'
 		jpeg_cmake_args+=(-DNEON_INTRINSICS=ON)
 		;;
 	*-armhf-*)
-		local SYSTEM_PROCESSOR='arm'
 		jpeg_cmake_args+=(-DNEON_INTRINSICS=ON)
 		;;
 	*)
@@ -775,8 +796,6 @@ build_jpeg() {
 		-DHAVE_THREAD_LOCAL=0 \
 		-DENABLE_SHARED="${LIBS_SHARED}" \
 		-DENABLE_STATIC="${LIBS_STATIC}" \
-		-DCMAKE_SYSTEM_NAME="${SYSTEM_NAME}" \
-		-DCMAKE_SYSTEM_PROCESSOR="${SYSTEM_PROCESSOR}" \
 		-DWITH_JPEG8=1 \
 		-DWITH_TURBOJPEG=0 \
 		"${jpeg_cmake_args[@]}"
@@ -979,19 +998,42 @@ build_opus() {
 		;;
 	esac
 
+	# While the PRESUME wording seems to imply that MAY_HAVE (runtime detection)
+	# can be set to OFF, it appears that on macos-arm64 we cannot do
+	#   -DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON
+	# so we better enable the MAY_HAVE definitions, at least for includes
+	# being done properly, otherwise we get that on macos-arm64:
+	# 
+	#   src/opus_encoder.c:1110:11: error: 
+	#        call to undeclared function 'celt_inner_prod_neon';
+	#        ISO C99 and later do not support implicit function
+	#        declarations [-Wimplicit-function-declaration]
+	#   1110 |    return celt_inner_prod(pcm, pcm, len, arch)/len;
+	#        |           ^
+	#   celt/arm/pitch_arm.h:53:58: note: 
+	#        expanded from macro 'celt_inner_prod'
+	#     53 | #   define celt_inner_prod(x, y, N, arch) ((void)(arch), celt_inner_prod_neon(x, y, N))
+	#        |                                                          ^
+	#
+	# Bookworm correctly builds opus with the MAY_HAVE_SSE4_1
+	# and MAY_HAVE_AVX2 so we can enable them, but we should
+	# not PRESUME them, as we only require SSE and SSE2.
 	case "${PLATFORM}" in
 	*-i686-*|*-amd64-*)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=OFF -DOPUS_X86_PRESUME_SSE=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=OFF -DOPUS_X86_PRESUME_SSE2=ON)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=OFF -DOPUS_X86_PRESUME_SSE4_1=OFF)
-		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=OFF -DOPUS_X86_PRESUME_AVX2=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE=ON -DOPUS_X86_PRESUME_SSE=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE2=ON -DOPUS_X86_PRESUME_SSE2=ON)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_SSE4_1=ON -DOPUS_X86_PRESUME_SSE4_1=OFF)
+		opus_cmake_args+=(-DOPUS_X86_MAY_HAVE_AVX2=ON -DOPUS_X86_PRESUME_AVX2=OFF)
 		;;
 	*-armhf-*|*-arm64-*)
-		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=OFF -DOPUS_PRESUME_NEON=ON)
+		opus_cmake_args+=(-DOPUS_MAY_HAVE_NEON=ON -DOPUS_PRESUME_NEON=ON)
 		;;
 	esac
 
 	cd "${dir_name}"
+
+	# Runtime CPU feature detection isn't listed as implemented for macOS but it builds.
+	sed -e 's/|FreeBSD/&|Darwin/' -i.orig cmake/OpusFunctions.cmake
 
 	cmake_build \
 		-DOPUS_BUILD_PROGRAMS=OFF \
