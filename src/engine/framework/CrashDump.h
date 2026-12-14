@@ -41,6 +41,8 @@ namespace Sys {
     // Launch the Breakpad server, if enabled in CMake and cvars.
     void BreakpadInit();
 
+    void BreakpadShutdown();
+
     // Write a crash dump that came from an NaCl VM.
     void NaclCrashDump(const std::vector<uint8_t>& dump, Str::StringRef vmName);
 }
