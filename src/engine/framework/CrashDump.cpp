@@ -110,9 +110,14 @@ static Cvar::Cvar<bool> enableBreakpad(
     "common.breakpad.enabled", "If enabled on startup, starts a process for recording crash dumps",
     Cvar::INIT | Cvar::TEMPORARY, true);
 
-#ifdef _WIN32
-
 static std::unique_ptr<google_breakpad::ExceptionHandler> crashHandler;
+
+void BreakpadShutdown()
+{
+    crashHandler.reset();
+}
+
+#ifdef _WIN32
 
 static bool BreakpadInitInternal() {
     std::string crashDir = CrashDumpPath();
@@ -152,8 +157,6 @@ static bool BreakpadInitInternal() {
 }
 
 #elif defined(__linux__)
-
-std::unique_ptr<google_breakpad::ExceptionHandler> crashHandler;
 
 static bool CreateReportChannel(int& fdServer, int& fdClient) {
     if (!google_breakpad::CrashGenerationServer::CreateReportChannel(&fdServer, &fdClient)) {
@@ -220,6 +223,8 @@ void BreakpadInit() {
 #else // USE_BREAKPAD
 
 void BreakpadInit() {
+}
+void BreakpadShutdown() {
 }
 
 #endif // USE_BREAKPAD

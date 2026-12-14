@@ -524,6 +524,9 @@ static void Shutdown(bool error, Str::StringRef message)
 	// Always run CON_Shutdown, because it restores the terminal to a usable state.
 	CON_Shutdown();
 
+	// In case a non-main thread is being dumped
+	BreakpadShutdown();
+
 	// Flush the logs one last time. Logs are turned off when OSExit is called.
 	Log::FlushLogFile();
 }
