@@ -1414,7 +1414,7 @@ bool GLShaderManager::LoadShaderBinary( const std::vector<ShaderEntry>& shaders,
 		}
 	}
 
-	std::string shaderFilename = Str::Format( "glsl/%s/%s.bin", mainShader, secondaryName );
+	std::string shaderFilename = Str::Format( "cache/glsl/%s/%s.bin", mainShader, secondaryName );
 	FS::File shaderFile = FS::HomePath::OpenRead( shaderFilename, err );
 	if ( err ) {
 		return false;
@@ -1542,7 +1542,7 @@ void GLShaderManager::SaveShaderBinary( ShaderProgramDescriptor* descriptor ) {
 	}
 
 	std::string name = descriptor->hasMain ? descriptor->mainShader : "unknown";
-	auto fileName = Str::Format( "glsl/%s/%s.bin", name, secondaryName );
+	auto fileName = Str::Format( "cache/glsl/%s/%s.bin", name, secondaryName );
 	ri.FS_WriteFile( fileName.c_str(), binary, binarySize );
 
 	ri.Hunk_FreeTempMemory( binary );
