@@ -216,12 +216,6 @@ GLShaderManager::~GLShaderManager()
 = default;
 
 void GLShaderManager::FreeAll() {
-	for ( const std::unique_ptr<GLShader>& shader : _shaders ) {
-		if ( shader.get()->uniformStorage ) {
-			Z_Free( shader.get()->uniformStorage );
-		}
-	}
-
 	_shaders.clear();
 
 	deformShaderCount = 0;
@@ -1294,23 +1288,7 @@ std::string GLShaderManager::BuildShaderText( const std::string& mainShaderText,
 void GLShaderManager::InitShader( GLShader* shader ) {
 	const int start = Sys::Milliseconds();
 
-	shader->_uniformStorageSize = 0;
-	for ( std::size_t i = 0; i < shader->_uniforms.size(); i++ ) {
-		GLUniform* uniform = shader->_uniforms[i];
-		uniform->SetLocationIndex( i );
-		uniform->SetUniformStorageOffset( shader->_uniformStorageSize );
-
-		shader->_uniformStorageSize += uniform->_bufferSize;
-	}
-
-	shader->_uniformStorageSize *= sizeof( uint32_t );
-
-	shader->uniformStorage = ( uint32_t* ) Z_Malloc( shader->_uniformStorageSize );
-
-	for ( std::size_t i = 0; i < shader->_uniformBlocks.size(); i++ ) {
-		GLUniformBlock* uniformBlock = shader->_uniformBlocks[i];
-		uniformBlock->SetLocationIndex( i );
-	}
+	shader->InitUniformStorage();
 
 	struct ShaderType {
 		bool enabled;
@@ -2411,6 +2389,28 @@ void GLShader::SetRequiredVertexPointers()
 
 	uint32_t attribs = _vertexAttribsRequired | _vertexAttribs | macroVertexAttribs; // & ~_vertexAttribsUnsupported);
 	GL_VertexAttribsState( attribs );
+}
+
+void GLShader::InitUniformStorage()
+{
+	_uniformStorageSize = 0;
+	for ( std::size_t i = 0; i < _uniforms.size(); i++ ) {
+		GLUniform* uniform = _uniforms[i];
+		uniform->SetLocationIndex( i );
+		uniform->SetUniformStorageOffset( _uniformStorageSize );
+
+		_uniformStorageSize += uniform->_bufferSize;
+	}
+
+	_uniformStorageSize *= sizeof( uint32_t );
+
+	ASSERT( !uniformStorage );
+	uniformStorage = ( uint32_t* ) Z_Malloc( _uniformStorageSize );
+
+	for ( std::size_t i = 0; i < _uniformBlocks.size(); i++ ) {
+		GLUniformBlock* uniformBlock = _uniformBlocks[i];
+		uniformBlock->SetLocationIndex( i );
+	}
 }
 
 void GLShader::WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const int filter ) {

@@ -245,6 +245,7 @@ protected:
 
 public:
 	virtual ~GLShader() {
+		Z_Free( uniformStorage );
 	}
 
 	void RegisterUniform( GLUniform* uniform );
@@ -329,6 +330,8 @@ public:
 	bool UseMaterialSystem() const {
 		return _useMaterialSystem;
 	}
+
+	void InitUniformStorage();
 
 	void WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const int filter = -1 );
 };
