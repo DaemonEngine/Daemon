@@ -72,7 +72,8 @@ static void GLSL_InitGPUShadersOrError()
 	// standard light mapping
 	gl_shaderManager.LoadShader( gl_lightMappingShader );
 
-	gl_shaderManager.LoadShader( globalUBOProxy );
+	globalUBOProxy.reset( new GlobalUBOProxy );
+	globalUBOProxy->InitUniformStorage();
 
 	// Material system shaders that are always loaded if material system is available
 	if ( glConfig.usingMaterialSystem )

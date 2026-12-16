@@ -79,7 +79,7 @@ GLShader_screen                          *gl_screenShader = nullptr;
 GLShader_screenMaterial                  *gl_screenShaderMaterial = nullptr;
 GLShader_skybox                          *gl_skyboxShader = nullptr;
 GLShader_skyboxMaterial                  *gl_skyboxShaderMaterial = nullptr;
-GlobalUBOProxy                           *globalUBOProxy = nullptr;
+std::unique_ptr<GlobalUBOProxy>           globalUBOProxy = nullptr;
 GLShaderManager                           gl_shaderManager;
 
 namespace // Implementation details
@@ -1070,10 +1070,6 @@ bool GLShaderManager::BuildPermutation( GLShader* shader, int index, const bool 
 		return false;
 	}
 
-	if ( shader->SkipCompilation() ) {
-		return false;
-	}
-
 	if ( IsUnusedPermutation( compileMacros.c_str() ) ) {
 		return false;
 	}
@@ -1613,7 +1609,7 @@ void GLShaderManager::PostProcessGlobalUniforms() {
 	std::string uniformDefines;
 
 	GLuint size;
-	std::vector<GLUniform*>* uniforms = &( ( GLShader* ) globalUBOProxy )->_uniforms;
+	std::vector<GLUniform*>* uniforms = &globalUBOProxy->_uniforms;
 	std::vector<GLUniform*> constUniforms =
 		ProcessUniforms( GLUniform::CONST, GLUniform::CONST, !glConfig.usingBindlessTextures, *uniforms, size );
 
@@ -1632,7 +1628,7 @@ void GLShaderManager::PostProcessGlobalUniforms() {
 
 	globalUniformBlock = uniformStruct + uniformBlock + uniformDefines;
 
-	uniforms = &( ( GLShader* ) globalUBOProxy )->_pushUniforms;
+	uniforms = &globalUBOProxy->_pushUniforms;
 	uniforms->clear();
 
 	for ( GLUniform* uniform : constUniforms ) {
@@ -2216,7 +2212,7 @@ void GLShader::PostProcessUniforms() {
 			true, _uniforms, std140Size );
 	}
 
-	if ( glConfig.pushBufferAvailable && !pushSkip ) {
+	if ( glConfig.pushBufferAvailable ) {
 		GLuint unused;
 		_pushUniforms = gl_shaderManager.ProcessUniforms( GLUniform::CONST, GLUniform::FRAME,
 			!glConfig.usingBindlessTextures, _uniforms, unused );
@@ -3023,8 +3019,7 @@ GLShader_processSurfaces::GLShader_processSurfaces() :
 GlobalUBOProxy::GlobalUBOProxy() :
 	/* HACK: A GLShader* is required to initialise uniforms,
 	but we don't need the GLSL shader itself, so we won't actually build it */
-	GLShader( "proxy", 0,
-		false, "screenSpace", "generic", true, true ),
+	GLShader( "proxy", 0, false, "", "" ),
 	// CONST
 	u_ColorMap3D( this ),
 	u_DepthMap( this ),
