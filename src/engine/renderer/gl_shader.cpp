@@ -21,6 +21,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // gl_shader.cpp -- GLSL shader handling
 
+#include "common/Common.h"
+
+#include <span>
+
 #include "common/FileSystem.h"
 #include "common/Type.h"
 #include "gl_shader.h"
@@ -1364,6 +1368,23 @@ void GLShaderManager::InitShader( GLShader* shader ) {
 	initTime += Sys::Milliseconds() - start;
 }
 
+static std::string GLSLCachePath( const std::string& mainShader, std::span<const ShaderEntry> shaders )
+{
+	std::string secondaryName;
+	for ( const ShaderEntry& shader : shaders ) {
+		if ( !secondaryName.empty() ) {
+			secondaryName.push_back( '_' );
+		}
+		if ( shader.name != mainShader ) {
+			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
+		} else {
+			secondaryName += Str::Format( "%u_%u", shader.macro, shader.type );
+		}
+	}
+
+	return Str::Format( "cache/glsl/%s/%s.bin", mainShader, secondaryName );
+}
+
 bool GLShaderManager::LoadShaderBinary( const std::vector<ShaderEntry>& shaders, const std::string& mainShader,
 	ShaderProgramDescriptor* descriptor ) {
 	if ( !r_glslCache.Get() ) {
@@ -1382,17 +1403,7 @@ bool GLShaderManager::LoadShaderBinary( const std::vector<ShaderEntry>& shaders,
 	const int start = Sys::Milliseconds();
 
 	std::error_code err;
-
-	std::string secondaryName;
-	for ( const ShaderEntry& shader : shaders ) {
-		if ( shader.name != mainShader ) {
-			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
-		} else {
-			secondaryName += Str::Format( "%u_%u_", shader.macro, shader.type );
-		}
-	}
-
-	std::string shaderFilename = Str::Format( "cache/glsl/%s/%s.bin", mainShader, secondaryName );
+	std::string shaderFilename = GLSLCachePath( mainShader, shaders );
 	FS::File shaderFile = FS::HomePath::OpenRead( shaderFilename, err );
 	if ( err ) {
 		return false;
@@ -1473,6 +1484,10 @@ void GLShaderManager::SaveShaderBinary( ShaderProgramDescriptor* descriptor ) {
 		return;
 	}
 
+	if ( !descriptor->hasMain ) {
+		return;
+	}
+
 	const int start = Sys::Milliseconds();
 
 	// Find output size
@@ -1509,18 +1524,8 @@ void GLShaderManager::SaveShaderBinary( ShaderProgramDescriptor* descriptor ) {
 	// Write the header to the buffer
 	memcpy( binary, &shaderHeader, sizeof( shaderHeader ) );
 
-	std::string secondaryName;
-	for ( uint32_t i = 0; i < descriptor->shaderCount; i++ ) {
-		const ShaderEntry& shader = descriptor->shaderNames[i];
-		if ( shader.name != descriptor->mainShader || !descriptor->hasMain ) {
-			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
-		} else {
-			secondaryName += Str::Format( "%u_%u_", shader.macro, shader.type );
-		}
-	}
-
-	std::string name = descriptor->hasMain ? descriptor->mainShader : "unknown";
-	auto fileName = Str::Format( "cache/glsl/%s/%s.bin", name, secondaryName );
+	std::string fileName = GLSLCachePath(
+			descriptor->mainShader, { descriptor->shaderNames, descriptor->shaderCount } );
 	ri.FS_WriteFile( fileName.c_str(), binary, binarySize );
 
 	ri.Hunk_FreeTempMemory( binary );
