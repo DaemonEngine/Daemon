@@ -188,8 +188,6 @@ private:
 	GLuint std140Size = 0;
 
 	const bool worldShader;
-	const bool pushSkip;
-	const bool compileSkip;
 protected:
 	int _activeMacros = 0;
 	int _deformIndex = 0;
@@ -213,8 +211,7 @@ protected:
 
 	GLShader( const std::string& name, uint32_t vertexAttribsRequired,
 		const bool useMaterialSystem,
-		const std::string newVertexShaderName, const std::string newFragmentShaderName,
-		const bool newPushSkip = false, const bool compileSkip = false ) :
+		const std::string newVertexShaderName, const std::string newFragmentShaderName ) :
 		_name( name ),
 		_vertexAttribsRequired( vertexAttribsRequired ),
 		_useMaterialSystem( useMaterialSystem ),
@@ -223,9 +220,7 @@ protected:
 		hasVertexShader( true ),
 		hasFragmentShader( true ),
 		hasComputeShader( false ),
-		worldShader( false ),
-		pushSkip( newPushSkip ),
-		compileSkip( compileSkip ) {
+		worldShader( false ) {
 	}
 
 	GLShader( const std::string& name,
@@ -238,9 +233,7 @@ protected:
 		hasVertexShader( false ),
 		hasFragmentShader( false ),
 		hasComputeShader( true ),
-		worldShader( newWorldShader ),
-		pushSkip( false ),
-		compileSkip( false ) {
+		worldShader( newWorldShader ) {
 	}
 
 public:
@@ -271,10 +264,6 @@ public:
 
 	ShaderProgramDescriptor* GetProgram() const {
 		return currentProgram;
-	}
-
-	bool SkipCompilation() const {
-		return compileSkip;
 	}
 
 protected:
@@ -3531,7 +3520,7 @@ extern GLShader_screen                          *gl_screenShader;
 extern GLShader_screenMaterial                  *gl_screenShaderMaterial;
 extern GLShader_skybox                          *gl_skyboxShader;
 extern GLShader_skyboxMaterial                  *gl_skyboxShaderMaterial;
-extern GlobalUBOProxy                           *globalUBOProxy;
+extern std::unique_ptr<GlobalUBOProxy>           globalUBOProxy;
 extern GLShaderManager                           gl_shaderManager;
 
 #endif // GL_SHADER_H
