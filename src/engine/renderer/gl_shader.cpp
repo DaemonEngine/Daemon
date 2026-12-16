@@ -1111,7 +1111,11 @@ bool GLShaderManager::BuildPermutation( GLShader* shader, int index, const bool 
 	if ( shader->hasVertexShader ) {
 		const uint32_t macros = shader->GetUniqueCompileMacros( macroIndex, GLCompileMacro::VERTEX );
 		shaders.emplace_back( ShaderEntry{ shader->_name, macros, GL_VERTEX_SHADER } );
+	}
+	if ( shader->hasDeformVertexShader ) {
 		shaders.emplace_back( ShaderEntry{ GetDeformShaderName( deformIndex ), 0, GL_VERTEX_SHADER } );
+	} else if ( deformIndex != 0 ) {
+		Log::Warn( "GLSL shader '%s' not compatible with deformVertexes", shader->_name );
 	}
 	if ( shader->hasFragmentShader ) {
 		const uint32_t macros = shader->GetUniqueCompileMacros( macroIndex, GLCompileMacro::FRAGMENT );
@@ -2434,7 +2438,7 @@ void GLShader::WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const i
 
 GLShader_generic::GLShader_generic() :
 	GLShader( "generic", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		false, "generic", "generic" ),
+		false, "generic", "generic", true ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_TextureMatrix( this ),
@@ -2469,7 +2473,7 @@ void GLShader_generic::SetShaderProgramUniforms( ShaderProgramDescriptor *shader
 
 GLShader_genericMaterial::GLShader_genericMaterial() :
 	GLShader( "genericMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		true, "generic", "generic" ),
+		true, "generic", "generic", true ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_TextureMatrix( this ),
@@ -2495,7 +2499,7 @@ GLShader_genericMaterial::GLShader_genericMaterial() :
 
 GLShader_lightMapping::GLShader_lightMapping() :
 	GLShader( "lightMapping", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		false, "lightMapping", "lightMapping" ),
+		false, "lightMapping", "lightMapping", true ),
 	u_DiffuseMap( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2561,7 +2565,7 @@ void GLShader_lightMapping::SetShaderProgramUniforms( ShaderProgramDescriptor *s
 
 GLShader_lightMappingMaterial::GLShader_lightMappingMaterial() :
 	GLShader( "lightMappingMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		true, "lightMapping", "lightMapping" ),
+		true, "lightMapping", "lightMapping", true ),
 	u_DiffuseMap( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2608,7 +2612,7 @@ GLShader_lightMappingMaterial::GLShader_lightMappingMaterial() :
 
 GLShader_reflection::GLShader_reflection():
 	GLShader( "reflection", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "reflection_CB", "reflection_CB" ),
+		false, "reflection_CB", "reflection_CB", true ),
 	u_ColorMapCube( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2639,7 +2643,7 @@ void GLShader_reflection::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_reflectionMaterial::GLShader_reflectionMaterial() :
 	GLShader( "reflectionMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "reflection_CB", "reflection_CB" ),
+		true, "reflection_CB", "reflection_CB", true ),
 	u_ColorMapCube( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2658,7 +2662,7 @@ GLShader_reflectionMaterial::GLShader_reflectionMaterial() :
 
 GLShader_skybox::GLShader_skybox() :
 	GLShader( "skybox", ATTR_POSITION,
-		false, "skybox", "skybox" ),
+		false, "skybox", "skybox", false ),
 	u_ColorMapCube( this ),
 	u_CloudMap( this ),
 	u_TextureMatrix( this ),
@@ -2677,7 +2681,7 @@ void GLShader_skybox::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderP
 
 GLShader_skyboxMaterial::GLShader_skyboxMaterial() :
 	GLShader( "skyboxMaterial", ATTR_POSITION,
-		true, "skybox", "skybox" ),
+		true, "skybox", "skybox", false ),
 	u_ColorMapCube( this ),
 	u_CloudMap( this ),
 	u_TextureMatrix( this ),
@@ -2689,7 +2693,7 @@ GLShader_skyboxMaterial::GLShader_skyboxMaterial() :
 
 GLShader_fog::GLShader_fog() :
 	GLShader( "fog", ATTR_POSITION | ATTR_FOG_SURFACE,
-		false, "fog", "fog" ),
+		false, "fog", "fog", false ),
 	u_DepthMap( this ),
 	u_ModelViewProjectionMatrix( this ),
 	u_UnprojectMatrix( this ),
@@ -2707,7 +2711,7 @@ void GLShader_fog::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderProg
 
 GLShader_heatHaze::GLShader_heatHaze() :
 	GLShader( "heatHaze", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "heatHaze", "heatHaze" ),
+		false, "heatHaze", "heatHaze", true ),
 	u_CurrentMap( this ),
 	u_NormalMap( this ),
 	u_TextureMatrix( this ),
@@ -2732,7 +2736,7 @@ void GLShader_heatHaze::SetShaderProgramUniforms( ShaderProgramDescriptor *shade
 
 GLShader_heatHazeMaterial::GLShader_heatHazeMaterial() :
 	GLShader( "heatHazeMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "heatHaze", "heatHaze" ),
+		true, "heatHaze", "heatHaze", true ),
 	u_CurrentMap( this ),
 	u_NormalMap( this ),
 	u_TextureMatrix( this ),
@@ -2748,7 +2752,7 @@ GLShader_heatHazeMaterial::GLShader_heatHazeMaterial() :
 
 GLShader_screen::GLShader_screen() :
 	GLShader( "screen", ATTR_POSITION,
-		false, "screen", "screen" ),
+		false, "screen", "screen", false ),
 	u_CurrentMap( this ),
 	u_ModelViewProjectionMatrix( this )
 {
@@ -2761,14 +2765,14 @@ void GLShader_screen::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderP
 
 GLShader_screenMaterial::GLShader_screenMaterial() :
 	GLShader( "screenMaterial", ATTR_POSITION,
-		true, "screen", "screen" ),
+		true, "screen", "screen", false ),
 	u_CurrentMap( this ),
 	u_ModelViewProjectionMatrix( this ) {
 }
 
 GLShader_contrast::GLShader_contrast() :
 	GLShader( "contrast", ATTR_POSITION,
-		false, "screenSpace", "contrast" ),
+		false, "screenSpace", "contrast", false ),
 	u_ColorMap( this ) {
 }
 
@@ -2779,7 +2783,7 @@ void GLShader_contrast::SetShaderProgramUniforms( ShaderProgramDescriptor *shade
 
 GLShader_cameraEffects::GLShader_cameraEffects() :
 	GLShader( "cameraEffects", ATTR_POSITION,
-		false, "screenSpace", "cameraEffects" ),
+		false, "screenSpace", "cameraEffects", false ),
 	u_ColorMap3D( this ),
 	u_CurrentMap( this ),
 	u_GlobalLightFactor( this ),
@@ -2800,7 +2804,7 @@ void GLShader_cameraEffects::SetShaderProgramUniforms( ShaderProgramDescriptor *
 
 GLShader_blur::GLShader_blur() :
 	GLShader( "blur", ATTR_POSITION,
-		false, "screenSpace", "blur" ),
+		false, "screenSpace", "blur", false ),
 	u_ColorMap( this ),
 	u_DeformMagnitude( this ),
 	u_TexScale( this ),
@@ -2815,7 +2819,7 @@ void GLShader_blur::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderPro
 
 GLShader_liquid::GLShader_liquid() :
 	GLShader( "liquid", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "liquid", "liquid" ),
+		false, "liquid", "liquid", false ),
 	u_CurrentMap( this ),
 	u_DepthMap( this ),
 	u_NormalMap( this ),
@@ -2859,7 +2863,7 @@ void GLShader_liquid::SetShaderProgramUniforms( ShaderProgramDescriptor* shaderP
 
 GLShader_liquidMaterial::GLShader_liquidMaterial() :
 	GLShader( "liquidMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "liquid", "liquid" ),
+		true, "liquid", "liquid", false ),
 	u_CurrentMap( this ),
 	u_DepthMap( this ),
 	u_NormalMap( this ),
@@ -2893,7 +2897,7 @@ GLShader_liquidMaterial::GLShader_liquidMaterial() :
 
 GLShader_motionblur::GLShader_motionblur() :
 	GLShader( "motionblur", ATTR_POSITION,
-		false, "screenSpace", "motionblur" ),
+		false, "screenSpace", "motionblur", false ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_blurVec( this )
@@ -2908,7 +2912,7 @@ void GLShader_motionblur::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_ssao::GLShader_ssao() :
 	GLShader( "ssao", ATTR_POSITION,
-		false, "screenSpace", "ssao" ),
+		false, "screenSpace", "ssao", false ),
 	u_DepthMap( this ),
 	u_UnprojectionParams( this ),
 	u_zFar( this )
@@ -2922,7 +2926,7 @@ void GLShader_ssao::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderPro
 
 GLShader_depthtile1::GLShader_depthtile1() :
 	GLShader( "depthtile1", ATTR_POSITION,
-		false, "depthtile1", "depthtile1" ),
+		false, "depthtile1", "depthtile1", false ),
 	u_DepthMap( this ),
 	u_ModelViewProjectionMatrix( this ),
 	u_zFar( this )
@@ -2936,7 +2940,7 @@ void GLShader_depthtile1::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_depthtile2::GLShader_depthtile2() :
 	GLShader( "depthtile2", ATTR_POSITION,
-		false, "screenSpace", "depthtile2" ),
+		false, "screenSpace", "depthtile2", false ),
 	u_DepthTile1( this ) {
 }
 
@@ -2947,7 +2951,7 @@ void GLShader_depthtile2::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_lighttile::GLShader_lighttile() :
 	GLShader( "lighttile", ATTR_POSITION | ATTR_TEXCOORD,
-		false, "lighttile", "lighttile" ),
+		false, "lighttile", "lighttile", false ),
 	u_DepthTile2( this ),
 	u_Lights( this ),
 	u_numLights( this ),
@@ -2964,7 +2968,7 @@ void GLShader_lighttile::SetShaderProgramUniforms( ShaderProgramDescriptor *shad
 
 GLShader_fxaa::GLShader_fxaa() :
 	GLShader( "fxaa", ATTR_POSITION,
-		false, "screenSpace", "fxaa" ),
+		false, "screenSpace", "fxaa", false ),
 	u_ColorMap( this ) {
 }
 
@@ -3019,7 +3023,7 @@ GLShader_processSurfaces::GLShader_processSurfaces() :
 GlobalUBOProxy::GlobalUBOProxy() :
 	/* HACK: A GLShader* is required to initialise uniforms,
 	but we don't need the GLSL shader itself, so we won't actually build it */
-	GLShader( "proxy", 0, false, "", "" ),
+	GLShader( "proxy", 0, false, "", "", false ),
 	// CONST
 	u_ColorMap3D( this ),
 	u_DepthMap( this ),

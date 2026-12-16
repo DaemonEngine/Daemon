@@ -182,6 +182,8 @@ private:
 	std::string fragmentShaderName;
 	std::string computeShaderName;
 	const bool hasVertexShader;
+	// Deform shaders should be used by the regular, composable q3shader stages (not sky or fog).
+	const bool hasDeformVertexShader;
 	const bool hasFragmentShader;
 	const bool hasComputeShader;
 
@@ -211,13 +213,15 @@ protected:
 
 	GLShader( const std::string& name, uint32_t vertexAttribsRequired,
 		const bool useMaterialSystem,
-		const std::string newVertexShaderName, const std::string newFragmentShaderName ) :
+		const std::string newVertexShaderName, const std::string newFragmentShaderName,
+		bool hasDeformVertexShader ) :
 		_name( name ),
 		_vertexAttribsRequired( vertexAttribsRequired ),
 		_useMaterialSystem( useMaterialSystem ),
 		vertexShaderName( newVertexShaderName),
 		fragmentShaderName( newFragmentShaderName ),
 		hasVertexShader( true ),
+		hasDeformVertexShader( hasDeformVertexShader ),
 		hasFragmentShader( true ),
 		hasComputeShader( false ),
 		worldShader( false ) {
@@ -231,6 +235,7 @@ protected:
 		_useMaterialSystem( useMaterialSystem ),
 		computeShaderName( newComputeShaderName ),
 		hasVertexShader( false ),
+		hasDeformVertexShader( false ),
 		hasFragmentShader( false ),
 		hasComputeShader( true ),
 		worldShader( newWorldShader ) {
