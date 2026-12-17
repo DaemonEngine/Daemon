@@ -274,9 +274,12 @@ if (YOKAI_CXX_COMPILER_MSVC_COMPATIBILITY)
 		set_c_cxx_flag("/MP")
 	endif()
 
-    # There is no flag for standards before C++17
-    if (USE_CPP23 AND USE_RECOMMENDED_CXX_STANDARD)
-        set_cxx_flag("/std:c++23preview")
+    if (USE_RECOMMENDED_CXX_STANDARD)
+        if (USE_CPP23)
+            set_cxx_flag("/std:c++23preview")
+        else()
+            set_cxx_flag("/std:c++20")
+        endif()
     endif()
 
 	if (ENABLE_OPENMP)
