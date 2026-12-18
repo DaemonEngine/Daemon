@@ -21,6 +21,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // gl_shader.cpp -- GLSL shader handling
 
+#include "common/Common.h"
+
+#include <span>
+
 #include "common/FileSystem.h"
 #include "common/Type.h"
 #include "gl_shader.h"
@@ -79,7 +83,7 @@ GLShader_screen                          *gl_screenShader = nullptr;
 GLShader_screenMaterial                  *gl_screenShaderMaterial = nullptr;
 GLShader_skybox                          *gl_skyboxShader = nullptr;
 GLShader_skyboxMaterial                  *gl_skyboxShaderMaterial = nullptr;
-GlobalUBOProxy                           *globalUBOProxy = nullptr;
+std::unique_ptr<GlobalUBOProxy>           globalUBOProxy = nullptr;
 GLShaderManager                           gl_shaderManager;
 
 namespace // Implementation details
@@ -216,12 +220,6 @@ GLShaderManager::~GLShaderManager()
 = default;
 
 void GLShaderManager::FreeAll() {
-	for ( const std::unique_ptr<GLShader>& shader : _shaders ) {
-		if ( shader.get()->uniformStorage ) {
-			Z_Free( shader.get()->uniformStorage );
-		}
-	}
-
 	_shaders.clear();
 
 	deformShaderCount = 0;
@@ -1076,10 +1074,6 @@ bool GLShaderManager::BuildPermutation( GLShader* shader, int index, const bool 
 		return false;
 	}
 
-	if ( shader->SkipCompilation() ) {
-		return false;
-	}
-
 	if ( IsUnusedPermutation( compileMacros.c_str() ) ) {
 		return false;
 	}
@@ -1121,7 +1115,11 @@ bool GLShaderManager::BuildPermutation( GLShader* shader, int index, const bool 
 	if ( shader->hasVertexShader ) {
 		const uint32_t macros = shader->GetUniqueCompileMacros( macroIndex, GLCompileMacro::VERTEX );
 		shaders.emplace_back( ShaderEntry{ shader->_name, macros, GL_VERTEX_SHADER } );
+	}
+	if ( shader->hasDeformVertexShader ) {
 		shaders.emplace_back( ShaderEntry{ GetDeformShaderName( deformIndex ), 0, GL_VERTEX_SHADER } );
+	} else if ( deformIndex != 0 ) {
+		Log::Warn( "GLSL shader '%s' not compatible with deformVertexes", shader->_name );
 	}
 	if ( shader->hasFragmentShader ) {
 		const uint32_t macros = shader->GetUniqueCompileMacros( macroIndex, GLCompileMacro::FRAGMENT );
@@ -1294,23 +1292,7 @@ std::string GLShaderManager::BuildShaderText( const std::string& mainShaderText,
 void GLShaderManager::InitShader( GLShader* shader ) {
 	const int start = Sys::Milliseconds();
 
-	shader->_uniformStorageSize = 0;
-	for ( std::size_t i = 0; i < shader->_uniforms.size(); i++ ) {
-		GLUniform* uniform = shader->_uniforms[i];
-		uniform->SetLocationIndex( i );
-		uniform->SetUniformStorageOffset( shader->_uniformStorageSize );
-
-		shader->_uniformStorageSize += uniform->_bufferSize;
-	}
-
-	shader->_uniformStorageSize *= sizeof( uint32_t );
-
-	shader->uniformStorage = ( uint32_t* ) Z_Malloc( shader->_uniformStorageSize );
-
-	for ( std::size_t i = 0; i < shader->_uniformBlocks.size(); i++ ) {
-		GLUniformBlock* uniformBlock = shader->_uniformBlocks[i];
-		uniformBlock->SetLocationIndex( i );
-	}
+	shader->InitUniformStorage();
 
 	struct ShaderType {
 		bool enabled;
@@ -1386,6 +1368,23 @@ void GLShaderManager::InitShader( GLShader* shader ) {
 	initTime += Sys::Milliseconds() - start;
 }
 
+static std::string GLSLCachePath( const std::string& mainShader, std::span<const ShaderEntry> shaders )
+{
+	std::string secondaryName;
+	for ( const ShaderEntry& shader : shaders ) {
+		if ( !secondaryName.empty() ) {
+			secondaryName.push_back( '_' );
+		}
+		if ( shader.name != mainShader ) {
+			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
+		} else {
+			secondaryName += Str::Format( "%u_%u", shader.macro, shader.type );
+		}
+	}
+
+	return Str::Format( "cache/glsl/%s/%s.bin", mainShader, secondaryName );
+}
+
 bool GLShaderManager::LoadShaderBinary( const std::vector<ShaderEntry>& shaders, const std::string& mainShader,
 	ShaderProgramDescriptor* descriptor ) {
 	if ( !r_glslCache.Get() ) {
@@ -1404,17 +1403,7 @@ bool GLShaderManager::LoadShaderBinary( const std::vector<ShaderEntry>& shaders,
 	const int start = Sys::Milliseconds();
 
 	std::error_code err;
-
-	std::string secondaryName;
-	for ( const ShaderEntry& shader : shaders ) {
-		if ( shader.name != mainShader ) {
-			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
-		} else {
-			secondaryName += Str::Format( "%u_%u_", shader.macro, shader.type );
-		}
-	}
-
-	std::string shaderFilename = Str::Format( "glsl/%s/%s.bin", mainShader, secondaryName );
+	std::string shaderFilename = GLSLCachePath( mainShader, shaders );
 	FS::File shaderFile = FS::HomePath::OpenRead( shaderFilename, err );
 	if ( err ) {
 		return false;
@@ -1495,6 +1484,10 @@ void GLShaderManager::SaveShaderBinary( ShaderProgramDescriptor* descriptor ) {
 		return;
 	}
 
+	if ( !descriptor->hasMain ) {
+		return;
+	}
+
 	const int start = Sys::Milliseconds();
 
 	// Find output size
@@ -1531,18 +1524,8 @@ void GLShaderManager::SaveShaderBinary( ShaderProgramDescriptor* descriptor ) {
 	// Write the header to the buffer
 	memcpy( binary, &shaderHeader, sizeof( shaderHeader ) );
 
-	std::string secondaryName;
-	for ( uint32_t i = 0; i < descriptor->shaderCount; i++ ) {
-		const ShaderEntry& shader = descriptor->shaderNames[i];
-		if ( shader.name != descriptor->mainShader || !descriptor->hasMain ) {
-			secondaryName += Str::Format( "%s_%u_%u", shader.name, shader.macro, shader.type );
-		} else {
-			secondaryName += Str::Format( "%u_%u_", shader.macro, shader.type );
-		}
-	}
-
-	std::string name = descriptor->hasMain ? descriptor->mainShader : "unknown";
-	auto fileName = Str::Format( "glsl/%s/%s.bin", name, secondaryName );
+	std::string fileName = GLSLCachePath(
+			descriptor->mainShader, { descriptor->shaderNames, descriptor->shaderCount } );
 	ri.FS_WriteFile( fileName.c_str(), binary, binarySize );
 
 	ri.Hunk_FreeTempMemory( binary );
@@ -1635,7 +1618,7 @@ void GLShaderManager::PostProcessGlobalUniforms() {
 	std::string uniformDefines;
 
 	GLuint size;
-	std::vector<GLUniform*>* uniforms = &( ( GLShader* ) globalUBOProxy )->_uniforms;
+	std::vector<GLUniform*>* uniforms = &globalUBOProxy->_uniforms;
 	std::vector<GLUniform*> constUniforms =
 		ProcessUniforms( GLUniform::CONST, GLUniform::CONST, !glConfig.usingBindlessTextures, *uniforms, size );
 
@@ -1654,7 +1637,7 @@ void GLShaderManager::PostProcessGlobalUniforms() {
 
 	globalUniformBlock = uniformStruct + uniformBlock + uniformDefines;
 
-	uniforms = &( ( GLShader* ) globalUBOProxy )->_pushUniforms;
+	uniforms = &globalUBOProxy->_pushUniforms;
 	uniforms->clear();
 
 	for ( GLUniform* uniform : constUniforms ) {
@@ -2238,7 +2221,7 @@ void GLShader::PostProcessUniforms() {
 			true, _uniforms, std140Size );
 	}
 
-	if ( glConfig.pushBufferAvailable && !pushSkip ) {
+	if ( glConfig.pushBufferAvailable ) {
 		GLuint unused;
 		_pushUniforms = gl_shaderManager.ProcessUniforms( GLUniform::CONST, GLUniform::FRAME,
 			!glConfig.usingBindlessTextures, _uniforms, unused );
@@ -2413,6 +2396,28 @@ void GLShader::SetRequiredVertexPointers()
 	GL_VertexAttribsState( attribs );
 }
 
+void GLShader::InitUniformStorage()
+{
+	_uniformStorageSize = 0;
+	for ( std::size_t i = 0; i < _uniforms.size(); i++ ) {
+		GLUniform* uniform = _uniforms[i];
+		uniform->SetLocationIndex( i );
+		uniform->SetUniformStorageOffset( _uniformStorageSize );
+
+		_uniformStorageSize += uniform->_bufferSize;
+	}
+
+	_uniformStorageSize *= sizeof( uint32_t );
+
+	ASSERT( !uniformStorage );
+	uniformStorage = ( uint32_t* ) Z_Malloc( _uniformStorageSize );
+
+	for ( std::size_t i = 0; i < _uniformBlocks.size(); i++ ) {
+		GLUniformBlock* uniformBlock = _uniformBlocks[i];
+		uniformBlock->SetLocationIndex( i );
+	}
+}
+
 void GLShader::WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const int filter ) {
 	uint32_t* bufPtr = buffer;
 	std::vector<GLUniform*>* uniforms;
@@ -2438,7 +2443,7 @@ void GLShader::WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const i
 
 GLShader_generic::GLShader_generic() :
 	GLShader( "generic", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		false, "generic", "generic" ),
+		false, "generic", "generic", true ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_TextureMatrix( this ),
@@ -2473,7 +2478,7 @@ void GLShader_generic::SetShaderProgramUniforms( ShaderProgramDescriptor *shader
 
 GLShader_genericMaterial::GLShader_genericMaterial() :
 	GLShader( "genericMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		true, "generic", "generic" ),
+		true, "generic", "generic", true ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_TextureMatrix( this ),
@@ -2499,7 +2504,7 @@ GLShader_genericMaterial::GLShader_genericMaterial() :
 
 GLShader_lightMapping::GLShader_lightMapping() :
 	GLShader( "lightMapping", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		false, "lightMapping", "lightMapping" ),
+		false, "lightMapping", "lightMapping", true ),
 	u_DiffuseMap( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2565,7 +2570,7 @@ void GLShader_lightMapping::SetShaderProgramUniforms( ShaderProgramDescriptor *s
 
 GLShader_lightMappingMaterial::GLShader_lightMappingMaterial() :
 	GLShader( "lightMappingMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT | ATTR_COLOR,
-		true, "lightMapping", "lightMapping" ),
+		true, "lightMapping", "lightMapping", true ),
 	u_DiffuseMap( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2612,7 +2617,7 @@ GLShader_lightMappingMaterial::GLShader_lightMappingMaterial() :
 
 GLShader_reflection::GLShader_reflection():
 	GLShader( "reflection", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "reflection_CB", "reflection_CB" ),
+		false, "reflection_CB", "reflection_CB", true ),
 	u_ColorMapCube( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2643,7 +2648,7 @@ void GLShader_reflection::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_reflectionMaterial::GLShader_reflectionMaterial() :
 	GLShader( "reflectionMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "reflection_CB", "reflection_CB" ),
+		true, "reflection_CB", "reflection_CB", true ),
 	u_ColorMapCube( this ),
 	u_NormalMap( this ),
 	u_HeightMap( this ),
@@ -2662,7 +2667,7 @@ GLShader_reflectionMaterial::GLShader_reflectionMaterial() :
 
 GLShader_skybox::GLShader_skybox() :
 	GLShader( "skybox", ATTR_POSITION,
-		false, "skybox", "skybox" ),
+		false, "skybox", "skybox", false ),
 	u_ColorMapCube( this ),
 	u_CloudMap( this ),
 	u_TextureMatrix( this ),
@@ -2681,7 +2686,7 @@ void GLShader_skybox::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderP
 
 GLShader_skyboxMaterial::GLShader_skyboxMaterial() :
 	GLShader( "skyboxMaterial", ATTR_POSITION,
-		true, "skybox", "skybox" ),
+		true, "skybox", "skybox", false ),
 	u_ColorMapCube( this ),
 	u_CloudMap( this ),
 	u_TextureMatrix( this ),
@@ -2693,7 +2698,7 @@ GLShader_skyboxMaterial::GLShader_skyboxMaterial() :
 
 GLShader_fog::GLShader_fog() :
 	GLShader( "fog", ATTR_POSITION | ATTR_FOG_SURFACE,
-		false, "fog", "fog" ),
+		false, "fog", "fog", false ),
 	u_DepthMap( this ),
 	u_ModelViewProjectionMatrix( this ),
 	u_UnprojectMatrix( this ),
@@ -2711,7 +2716,7 @@ void GLShader_fog::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderProg
 
 GLShader_heatHaze::GLShader_heatHaze() :
 	GLShader( "heatHaze", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "heatHaze", "heatHaze" ),
+		false, "heatHaze", "heatHaze", true ),
 	u_CurrentMap( this ),
 	u_NormalMap( this ),
 	u_TextureMatrix( this ),
@@ -2736,7 +2741,7 @@ void GLShader_heatHaze::SetShaderProgramUniforms( ShaderProgramDescriptor *shade
 
 GLShader_heatHazeMaterial::GLShader_heatHazeMaterial() :
 	GLShader( "heatHazeMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "heatHaze", "heatHaze" ),
+		true, "heatHaze", "heatHaze", true ),
 	u_CurrentMap( this ),
 	u_NormalMap( this ),
 	u_TextureMatrix( this ),
@@ -2752,7 +2757,7 @@ GLShader_heatHazeMaterial::GLShader_heatHazeMaterial() :
 
 GLShader_screen::GLShader_screen() :
 	GLShader( "screen", ATTR_POSITION,
-		false, "screen", "screen" ),
+		false, "screen", "screen", false ),
 	u_CurrentMap( this ),
 	u_ModelViewProjectionMatrix( this )
 {
@@ -2765,14 +2770,14 @@ void GLShader_screen::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderP
 
 GLShader_screenMaterial::GLShader_screenMaterial() :
 	GLShader( "screenMaterial", ATTR_POSITION,
-		true, "screen", "screen" ),
+		true, "screen", "screen", false ),
 	u_CurrentMap( this ),
 	u_ModelViewProjectionMatrix( this ) {
 }
 
 GLShader_contrast::GLShader_contrast() :
 	GLShader( "contrast", ATTR_POSITION,
-		false, "screenSpace", "contrast" ),
+		false, "screenSpace", "contrast", false ),
 	u_ColorMap( this ) {
 }
 
@@ -2783,7 +2788,7 @@ void GLShader_contrast::SetShaderProgramUniforms( ShaderProgramDescriptor *shade
 
 GLShader_cameraEffects::GLShader_cameraEffects() :
 	GLShader( "cameraEffects", ATTR_POSITION,
-		false, "screenSpace", "cameraEffects" ),
+		false, "screenSpace", "cameraEffects", false ),
 	u_ColorMap3D( this ),
 	u_CurrentMap( this ),
 	u_GlobalLightFactor( this ),
@@ -2804,7 +2809,7 @@ void GLShader_cameraEffects::SetShaderProgramUniforms( ShaderProgramDescriptor *
 
 GLShader_blur::GLShader_blur() :
 	GLShader( "blur", ATTR_POSITION,
-		false, "screenSpace", "blur" ),
+		false, "screenSpace", "blur", false ),
 	u_ColorMap( this ),
 	u_DeformMagnitude( this ),
 	u_TexScale( this ),
@@ -2819,7 +2824,7 @@ void GLShader_blur::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderPro
 
 GLShader_liquid::GLShader_liquid() :
 	GLShader( "liquid", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		false, "liquid", "liquid" ),
+		false, "liquid", "liquid", false ),
 	u_CurrentMap( this ),
 	u_DepthMap( this ),
 	u_NormalMap( this ),
@@ -2863,7 +2868,7 @@ void GLShader_liquid::SetShaderProgramUniforms( ShaderProgramDescriptor* shaderP
 
 GLShader_liquidMaterial::GLShader_liquidMaterial() :
 	GLShader( "liquidMaterial", ATTR_POSITION | ATTR_TEXCOORD | ATTR_QTANGENT,
-		true, "liquid", "liquid" ),
+		true, "liquid", "liquid", false ),
 	u_CurrentMap( this ),
 	u_DepthMap( this ),
 	u_NormalMap( this ),
@@ -2897,7 +2902,7 @@ GLShader_liquidMaterial::GLShader_liquidMaterial() :
 
 GLShader_motionblur::GLShader_motionblur() :
 	GLShader( "motionblur", ATTR_POSITION,
-		false, "screenSpace", "motionblur" ),
+		false, "screenSpace", "motionblur", false ),
 	u_ColorMap( this ),
 	u_DepthMap( this ),
 	u_blurVec( this )
@@ -2912,7 +2917,7 @@ void GLShader_motionblur::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_ssao::GLShader_ssao() :
 	GLShader( "ssao", ATTR_POSITION,
-		false, "screenSpace", "ssao" ),
+		false, "screenSpace", "ssao", false ),
 	u_DepthMap( this ),
 	u_UnprojectionParams( this ),
 	u_zFar( this )
@@ -2926,7 +2931,7 @@ void GLShader_ssao::SetShaderProgramUniforms( ShaderProgramDescriptor *shaderPro
 
 GLShader_depthtile1::GLShader_depthtile1() :
 	GLShader( "depthtile1", ATTR_POSITION,
-		false, "depthtile1", "depthtile1" ),
+		false, "depthtile1", "depthtile1", false ),
 	u_DepthMap( this ),
 	u_ModelViewProjectionMatrix( this ),
 	u_zFar( this )
@@ -2940,7 +2945,7 @@ void GLShader_depthtile1::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_depthtile2::GLShader_depthtile2() :
 	GLShader( "depthtile2", ATTR_POSITION,
-		false, "screenSpace", "depthtile2" ),
+		false, "screenSpace", "depthtile2", false ),
 	u_DepthTile1( this ) {
 }
 
@@ -2951,7 +2956,7 @@ void GLShader_depthtile2::SetShaderProgramUniforms( ShaderProgramDescriptor *sha
 
 GLShader_lighttile::GLShader_lighttile() :
 	GLShader( "lighttile", ATTR_POSITION | ATTR_TEXCOORD,
-		false, "lighttile", "lighttile" ),
+		false, "lighttile", "lighttile", false ),
 	u_DepthTile2( this ),
 	u_Lights( this ),
 	u_numLights( this ),
@@ -2968,7 +2973,7 @@ void GLShader_lighttile::SetShaderProgramUniforms( ShaderProgramDescriptor *shad
 
 GLShader_fxaa::GLShader_fxaa() :
 	GLShader( "fxaa", ATTR_POSITION,
-		false, "screenSpace", "fxaa" ),
+		false, "screenSpace", "fxaa", false ),
 	u_ColorMap( this ) {
 }
 
@@ -3023,8 +3028,7 @@ GLShader_processSurfaces::GLShader_processSurfaces() :
 GlobalUBOProxy::GlobalUBOProxy() :
 	/* HACK: A GLShader* is required to initialise uniforms,
 	but we don't need the GLSL shader itself, so we won't actually build it */
-	GLShader( "proxy", 0,
-		false, "screenSpace", "generic", true, true ),
+	GLShader( "proxy", 0, false, "", "", false ),
 	// CONST
 	u_ColorMap3D( this ),
 	u_DepthMap( this ),

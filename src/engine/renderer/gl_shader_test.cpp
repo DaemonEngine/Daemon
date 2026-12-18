@@ -48,7 +48,7 @@ class MaterialUniformPackingTestShaderBase : public GLShader
 {
 public:
     MaterialUniformPackingTestShaderBase()
-       : GLShader("MaterialUniformPackingTestShaderBase", 0, true, "", "") {}
+       : GLShader("MaterialUniformPackingTestShaderBase", 0, true, "", "", false) {}
 
     std::vector<GLUniform*> GetUniforms()
     {

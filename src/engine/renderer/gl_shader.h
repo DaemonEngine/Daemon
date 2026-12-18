@@ -182,14 +182,14 @@ private:
 	std::string fragmentShaderName;
 	std::string computeShaderName;
 	const bool hasVertexShader;
+	// Deform shaders should be used by the regular, composable q3shader stages (not sky or fog).
+	const bool hasDeformVertexShader;
 	const bool hasFragmentShader;
 	const bool hasComputeShader;
 
 	GLuint std140Size = 0;
 
 	const bool worldShader;
-	const bool pushSkip;
-	const bool compileSkip;
 protected:
 	int _activeMacros = 0;
 	int _deformIndex = 0;
@@ -214,18 +214,17 @@ protected:
 	GLShader( const std::string& name, uint32_t vertexAttribsRequired,
 		const bool useMaterialSystem,
 		const std::string newVertexShaderName, const std::string newFragmentShaderName,
-		const bool newPushSkip = false, const bool compileSkip = false ) :
+		bool hasDeformVertexShader ) :
 		_name( name ),
 		_vertexAttribsRequired( vertexAttribsRequired ),
 		_useMaterialSystem( useMaterialSystem ),
 		vertexShaderName( newVertexShaderName),
 		fragmentShaderName( newFragmentShaderName ),
 		hasVertexShader( true ),
+		hasDeformVertexShader( hasDeformVertexShader ),
 		hasFragmentShader( true ),
 		hasComputeShader( false ),
-		worldShader( false ),
-		pushSkip( newPushSkip ),
-		compileSkip( compileSkip ) {
+		worldShader( false ) {
 	}
 
 	GLShader( const std::string& name,
@@ -236,15 +235,15 @@ protected:
 		_useMaterialSystem( useMaterialSystem ),
 		computeShaderName( newComputeShaderName ),
 		hasVertexShader( false ),
+		hasDeformVertexShader( false ),
 		hasFragmentShader( false ),
 		hasComputeShader( true ),
-		worldShader( newWorldShader ),
-		pushSkip( false ),
-		compileSkip( false ) {
+		worldShader( newWorldShader ) {
 	}
 
 public:
 	virtual ~GLShader() {
+		Z_Free( uniformStorage );
 	}
 
 	void RegisterUniform( GLUniform* uniform );
@@ -270,10 +269,6 @@ public:
 
 	ShaderProgramDescriptor* GetProgram() const {
 		return currentProgram;
-	}
-
-	bool SkipCompilation() const {
-		return compileSkip;
 	}
 
 protected:
@@ -329,6 +324,8 @@ public:
 	bool UseMaterialSystem() const {
 		return _useMaterialSystem;
 	}
+
+	void InitUniformStorage();
 
 	void WriteUniformsToBuffer( uint32_t* buffer, const Mode mode, const int filter = -1 );
 };
@@ -3528,7 +3525,7 @@ extern GLShader_screen                          *gl_screenShader;
 extern GLShader_screenMaterial                  *gl_screenShaderMaterial;
 extern GLShader_skybox                          *gl_skyboxShader;
 extern GLShader_skyboxMaterial                  *gl_skyboxShaderMaterial;
-extern GlobalUBOProxy                           *globalUBOProxy;
+extern std::unique_ptr<GlobalUBOProxy>           globalUBOProxy;
 extern GLShaderManager                           gl_shaderManager;
 
 #endif // GL_SHADER_H

@@ -4017,7 +4017,7 @@ void R_LoadEntities( lump_t *l, std::string &externalEntities )
 }
 
 static std::string headerString;
-static const std::string gridPath = "reflectionCubemaps";
+static const std::string gridPath = "cache/reflectionCubemaps";
 static const std::string gridExtension = ".cubemapGrid";
 static bool R_LoadCubeMaps() {
 	std::error_code err;
