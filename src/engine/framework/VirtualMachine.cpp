@@ -287,11 +287,18 @@ static std::pair<Sys::OSHandle, IPC::Socket> InternalLoadModule(std::pair<IPC::S
 		startupInfo.hStdError = stderrRedirectHandle;
 		startupInfo.dwFlags = STARTF_USESTDHANDLES;
 	}
-	char emptyEnvironment[] = {'\0', '\0'};
+	std::string minimalEnvironment;
+	// Winsock, used by the gdb server, refuses to work if %SystemRoot% is not set.
+	const char* SystemRoot = getenv("SystemRoot");
+	if (SystemRoot) {
+		minimalEnvironment += "SystemRoot=";
+		minimalEnvironment += SystemRoot;
+	}
+	minimalEnvironment.append({'\0', '\0'});
 	startupInfo.cb = sizeof(startupInfo);
 	if (!CreateProcessW(nullptr, &wcmdline[0], nullptr, nullptr,
 	                    TRUE, CREATE_SUSPENDED | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW,
-	                    inheritEnvironment ? nullptr : emptyEnvironment,
+	                    inheritEnvironment ? nullptr : minimalEnvironment.data(),
 	                    nullptr, &startupInfo, &processInfo)) {
 		CloseHandle(job);
 		Sys::Drop("VM: Could not create child process: %s", Sys::Win32StrError(GetLastError()));
