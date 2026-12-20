@@ -1124,6 +1124,13 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 	}
 	else
 	{
+		float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
+
+		for ( int i = 0; i < model->numBones; i++ )
+		{
+			BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
+		}
+
 		#pragma omp parallel for
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
@@ -1143,18 +1150,20 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 			for ( ; boneWeight < lastWeight; boneWeight++, boneIndex++ )
 			{
+				const float (*matrix)[ 3 ] = boneRotationMatrices[ *boneIndex ];
+
 				vec3_t tmp;
 
 				TransformPoint( &bones[ *boneIndex ], *vertexPosition, tmp );
 				VectorMA( position, *boneWeight, tmp, position );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexNormal, tmp );
+				TransformBoneVector( matrix, *vertexNormal, tmp );
 				VectorMA( normal, *boneWeight, tmp, normal );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexTangent, tmp );
+				TransformBoneVector( matrix, *vertexTangent, tmp );
 				VectorMA( tangent, *boneWeight, tmp, tangent );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexBinormal, tmp );
+				TransformBoneVector( matrix, *vertexBinormal, tmp );
 				VectorMA( binormal, *boneWeight, tmp, binormal );
 			}
 
