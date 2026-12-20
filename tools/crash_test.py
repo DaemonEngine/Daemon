@@ -24,12 +24,6 @@ if os.name == "nt":
 else:
     EXE = ""
 
-def PathJoin(*paths):
-    p = os.path.join(*paths)
-    if EXE:
-        p = p.replace("\\", "/") # for WSL
-    return p
-
 class Test:
     def __init__(self, name):
         self.name = name
@@ -68,7 +62,7 @@ class BreakpadCrashTest(Test):
         self.engine = engine
         self.tprefix = tprefix
         self.fault = fault
-        self.dir = PathJoin(TEMP_DIR, self.name)
+        self.dir = os.path.join(TEMP_DIR, self.name)
         try:
             shutil.rmtree(self.dir)
         except FileNotFoundError:
@@ -99,16 +93,16 @@ class BreakpadCrashTest(Test):
                             "+delay 20f echo CRASHTEST_END",
                             "+delay 40f quit"],
                             stderr=subprocess.PIPE, check=bool(self.tprefix))
-        dumps = os.listdir(PathJoin(self.dir, "crashdump"))
+        dumps = os.listdir(os.path.join(self.dir, "crashdump"))
         assert len(dumps) == 1, dumps
         if BREAKPAD_DIR is None:
             return
-        dump = PathJoin(self.dir, "crashdump", dumps[0])
-        sw_out = PathJoin(TEMP_DIR, self.name + "_stackwalk.log")
+        dump = os.path.join(self.dir, "crashdump", dumps[0])
+        sw_out = os.path.join(TEMP_DIR, self.name + "_stackwalk.log")
         with open(sw_out, "a+") as sw_f:
             print(f"Extracting stack trace to '{sw_out}'...")
             sw_f.truncate(0)
-            subprocess.run(Virtualize([PathJoin(BREAKPAD_DIR, "src/processor/minidump_stackwalk"), dump, SYMBOL_DIR]),
+            subprocess.run([os.path.join(BREAKPAD_DIR, "src/processor/minidump_stackwalk"), dump, SYMBOL_DIR],
                            check=True, stdout=sw_f, stderr=sw_f)
             sw_f.seek(0)
             sw = sw_f.read()
@@ -116,19 +110,6 @@ class BreakpadCrashTest(Test):
         self.Verify(srcnames := ("Command.cpp" in sw), "source file names not found in trace", fail=False)
         self.Verify(funcnames := ("InjectFaultCmd::Run" in sw), "function names not found in trace", fail=False)
         self.Verify(srcnames or funcnames, "neither file nor function names found in trace")
-
-def Virtualize(cmdline):
-    bin, *args = cmdline
-    if EXE:
-        bin2 = bin.replace("\\", "/")
-        if bin2.startswith("//wsl.localhost/"):
-            parts = bin2.split("/")
-            vm = parts[3]
-            path = "/" + "/".join(parts[4:])
-            return ["wsl", "-d", vm, "--", path] + args
-        elif bin.endswith(".py"):
-            return [sys.executable] + cmdline
-    return cmdline
 
 def ModulePath(module):
     base = {
@@ -139,7 +120,7 @@ def ModulePath(module):
         "sgame": f"sgame-{NACL_ARCH}.nexe",
         "cgame": f"cgame-{NACL_ARCH}.nexe",
     }[module]
-    return PathJoin(GAME_DIR, base)
+    return os.path.join(GAME_DIR, base)
 
 class ModuleCrashTests(Test):
     def __init__(self, module, engine=None):
@@ -157,7 +138,7 @@ class ModuleCrashTests(Test):
         else:
             tprefix = ""
             eng = module
-            assert os.path.isfile(PathJoin(GAME_DIR, "crash_server" + EXE))
+            assert os.path.isfile(os.path.join(GAME_DIR, "crash_server" + EXE))
         engine = ModulePath(eng)
         assert os.path.isfile(engine), engine
 
@@ -165,8 +146,8 @@ class ModuleCrashTests(Test):
             target = ModulePath(module)
             assert os.path.isfile(target), target
             print(f"Symbolizing '{target}'...")
-            subprocess.check_call(Virtualize([PathJoin(BREAKPAD_DIR, "symbolize.py"),
-                                              "--symbol-directory", SYMBOL_DIR, target]))
+            subprocess.check_call([sys.executable, os.path.join(BREAKPAD_DIR, "symbolize.py"),
+                                   "--symbol-directory", SYMBOL_DIR, target])
         if FAULT:
             self.Verify(BreakpadCrashTest(module, engine, tprefix, FAULT).Go())
         else:
@@ -174,9 +155,7 @@ class ModuleCrashTests(Test):
 
     def DefaultTests(self, module, engine, tprefix):
         self.Verify(BreakpadCrashTest(module, engine, tprefix, "segfault").Go())
-        if tprefix or not EXE:
-            # apparently abort() is caught on Linux but not Windows
-            self.Verify(BreakpadCrashTest(module, engine, tprefix, "abort").Go())
+        self.Verify(BreakpadCrashTest(module, engine, tprefix, "abort").Go())
         if tprefix:
             self.Verify(BreakpadCrashTest(module, engine, tprefix, "exception").Go())
             self.Verify(BreakpadCrashTest(module, engine, tprefix, "throw").Go())
@@ -189,7 +168,7 @@ def ArgParser(usage=None):
                     " If a symbols zip is found in the current directory, enter release validation mode: prebuilt symbols are used and VM type defaults to 0 (NaCl from paks)."
                     " Otherwise, enter end-to-end mode: symbols are produced from the binaries and VM type defaults to 1 (NaCl from PWD). In this mode you will likely need to provide pak paths via --daemon-args.")
     ap.add_argument("--game-dir", type=str, default=".", help="Path to Daemon (+ gamelogic) binaries")
-    ap.add_argument("--breakpad-dir", type=str, default=BREAKPAD_DIR, help=r"Path to Breakpad repo containing built dump_syms and stackwalk binaries. It may be a \\wsl.localhost\ path on Windows hosts in order to symbolize NaCl.")
+    ap.add_argument("--breakpad-dir", type=str, default=BREAKPAD_DIR, help=r"Path to Breakpad repo containing built dump_syms and stackwalk binaries")
     ap.add_argument("--no-breakpad", action="store_true", help="Do not symbolize or stack-walk; only test for dump file existence")
     ap.add_argument("--fault", type=str, help="test this /injectFault arg(s) (space-separated) instead of default tests")
     ap.add_argument("--give-up", action="store_true", help="Stop after first test failure")
@@ -201,7 +180,7 @@ def ArgParser(usage=None):
                  "sgame", "server:sgame", "ttyclient:sgame", "client:sgame"])
     return ap
 
-BREAKPAD_DIR = os.path.abspath(PathJoin(
+BREAKPAD_DIR = os.path.abspath(os.path.join(
     os.path.dirname(os.path.realpath(__file__)), "../libs/breakpad"))
 
 ap = ArgParser(
@@ -223,8 +202,8 @@ modules = pa.module
 if isinstance(modules, str):
     modules = ["server", "ttyclient", "sgame", "cgame"]
 
-TEMP_DIR = "crashtest-tmp" # WSL relies on this being relative
-SYMBOL_DIR = PathJoin(TEMP_DIR, "symbols")
+TEMP_DIR = "crashtest-tmp"
+SYMBOL_DIR = os.path.join(TEMP_DIR, "symbols")
 os.makedirs(TEMP_DIR, exist_ok=True)
 os.makedirs(SYMBOL_DIR, exist_ok=True)
 
@@ -232,7 +211,7 @@ if SYMBOL_ZIPS:
     print("Symbol zip(s) detected. Using release validation mode with pre-built symbols")
     if BREAKPAD_DIR:
         for z in SYMBOL_ZIPS:
-            with zipfile.ZipFile(PathJoin(GAME_DIR, z), 'r') as z:
+            with zipfile.ZipFile(os.path.join(GAME_DIR, z), 'r') as z:
                 z.extractall(SYMBOL_DIR)
     if sys.platform == "darwin":
         assert os.path.isdir(os.path.join(GAME_DIR, "Unvanquished.app"))
