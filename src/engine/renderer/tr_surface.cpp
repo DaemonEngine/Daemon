@@ -1297,12 +1297,10 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	// Deform the vertices by the lerped bones.
 	if ( model->num_joints > 0 && model->blendWeights && model->blendIndexes )
 	{
-		const float weightFactor = 1.0f / 255.0f;
-
 		if ( tess.skipTangents )
 		{
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			byte *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
 			#pragma omp parallel for
 			for ( int i = 0; i < surf->num_vertexes; i++ )
@@ -1314,22 +1312,21 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 				byte *blendIndex = modelBlendIndex + 4 * i;
 				byte *lastBlendIndex = blendIndex + 4;
-				byte *blendWeight = modelBlendWeight + 4 * i;
+				float *blendWeight = modelBlendWeight + 4 * i;
 
 				vec3_t position = {};
 
 				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
 				{
-					if ( *blendWeight == 0 )
+					if ( *blendWeight == 0.0f )
 					{
 						continue;
 					}
 
-					float weight = *blendWeight * weightFactor;
 					vec3_t tmp;
 
 					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, weight, tmp, position );
+					VectorMA( position, *blendWeight, tmp, position );
 				}
 
 				VectorCopy( position, tessVertex->xyz );
@@ -1347,7 +1344,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 			}
 
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			byte *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
 			#pragma omp parallel for
 			for ( int i = 0; i < surf->num_vertexes; i++ )
@@ -1362,34 +1359,32 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 				byte *blendIndex = modelBlendIndex + 4 * i;
 				byte *lastBlendIndex = blendIndex + 4;
-				byte *blendWeight = modelBlendWeight + 4 * i;
+				float *blendWeight = modelBlendWeight + 4 * i;
 
 				vec3_t position = {}, tangent = {}, binormal = {}, normal = {};
 
 				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
 				{
-					if ( *blendWeight == 0 )
+					if ( *blendWeight == 0.0f )
 					{
 						continue;
 					}
-
-					float weight = *blendWeight * weightFactor;
 
 					const float (*matrix)[ 3 ] = boneRotationMatrices[ *blendIndex ];
 
 					vec3_t tmp;
 
 					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, weight, tmp, position );
+					VectorMA( position, *blendWeight, tmp, position );
 
 					TransformBoneVector( matrix, vertexNormal, tmp );
-					VectorMA( normal, weight, tmp, normal );
+					VectorMA( normal, *blendWeight, tmp, normal );
 
 					TransformBoneVector( matrix, vertexTangent, tmp );
-					VectorMA( tangent, weight, tmp, tangent );
+					VectorMA( tangent, *blendWeight, tmp, tangent );
 
 					TransformBoneVector( matrix, vertexBitangent, tmp );
-					VectorMA( binormal, weight, tmp, binormal );
+					VectorMA( binormal, *blendWeight, tmp, binormal );
 				}
 
 				VectorNormalizeFast( normal );

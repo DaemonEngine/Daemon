@@ -2004,7 +2004,7 @@ enum
 		float           *bitangents;
 		float           *texcoords;
 		byte            *blendIndexes;
-		byte            *blendWeights;
+		float           *blendWeights;
 		byte            *colors;
 		int             *triangles;
 
