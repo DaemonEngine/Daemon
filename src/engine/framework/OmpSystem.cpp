@@ -40,6 +40,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #if defined(_OPENMP)
 static Cvar::Range<Cvar::Cvar<int>> common_ompThreads(
 	"common.ompThreads", "OpenMP threads", Cvar::NONE, 0, 0, 32 );
+
+#if !defined(_MSC_VER)
+static Cvar::Range<Cvar::Cvar<int>> common_ompSpinCount(
+	"common.ompSpinCount", "OpenMP spin count", Cvar::NONE, 30000000, -1, 60000000);
+#endif
 #endif
 
 namespace Omp {
@@ -119,8 +124,22 @@ void SetupThreads()
 	EnlistThreads();
 }
 
+static void SetupSpinCount()
+{
+#if defined(_OPENMP)
+#if !defined(_MSC_VER)
+	std::string spinCount = common_ompSpinCount.Get() == -1
+		? "INFINITE"
+		: Str::Format( "%d", common_ompSpinCount.Get() );
+
+	Sys::SetEnv( "GOMP_SPINCOUNT", spinCount.c_str() );
+#endif
+#endif
+}
+
 void Init()
 {
+	SetupSpinCount();
 	ReadMaxThreads();
 	SetupThreads();
 }
