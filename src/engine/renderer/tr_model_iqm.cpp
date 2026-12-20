@@ -513,7 +513,7 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 	size += header->num_vertexes * 3 * sizeof(float);	// bitangents
 	size += header->num_vertexes * 2 * sizeof(float);	// texcoords
 	size += header->num_vertexes * 4 * sizeof(byte);	// blendIndexes
-	size += header->num_vertexes * 4 * sizeof(byte);	// blendWeights
+	size += header->num_vertexes * 4 * sizeof(float);	// blendWeights
 	size += header->num_vertexes * 4 * sizeof(byte);	// colors
 	size += header->num_triangles * 3 * sizeof(int);	// triangles
 	size += header->num_joints * sizeof(int);		// parents
@@ -577,7 +577,7 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 	IQModel->blendIndexes = (byte *)ptr;
 	ptr = IQModel->blendIndexes + 4 * header->num_vertexes;
 
-	IQModel->blendWeights = (byte *)ptr;
+	IQModel->blendWeights = (float *)ptr;
 	ptr = IQModel->blendWeights + 4 * header->num_vertexes;
 
 	IQModel->colors = (byte *)ptr;
@@ -779,8 +779,6 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 			CopyVertexArray( header, vertexarray, IQModel->blendIndexes );
 			break;
 		case IQM_BLENDWEIGHTS:
-			// blendWeights[*][0] is always rewritten later.
-			CopyVertexArray( header, vertexarray, IQModel->blendWeights );
 			weights = static_cast<u8vec4_t *>( IQMPtr( header, vertexarray->offset ) );
 			break;
 		case IQM_COLOR:
@@ -798,14 +796,22 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 	{
 		for ( unsigned j = 0; j < header->num_vertexes; j++ )
 		{
-			IQModel->blendWeights[ 4 * j + 0 ] = 255 - weights[ j ][ 1 ] - weights[ j ][ 2 ] - weights[ j ][ 3 ];
+			IQModel->blendWeights[ 4 * j + 0 ] = unorm8ToFloat( 255 - weights[ j ][ 1 ] - weights[ j ][ 2 ] - weights[ j ][ 3 ] );
+
+			for ( unsigned k = 1; k < 4; k++ )
+			{
+				IQModel->blendWeights[ 4 * j + k ] = unorm8ToFloat( weights[ j ][ k ] );
+			}
 		}
 	}
 	else
 	{
 		for ( unsigned j = 0; j < header->num_vertexes; j++ )
 		{
-			IQModel->blendWeights[ 4 * j + 0 ] = 255;
+			IQModel->blendWeights[ 4 * j + 0 ] = 1.0f;
+			IQModel->blendWeights[ 4 * j + 1 ] = 0.0f;
+			IQModel->blendWeights[ 4 * j + 2 ] = 0.0f;
+			IQModel->blendWeights[ 4 * j + 3 ] = 0.0f;
 		}
 	}
 
@@ -823,11 +829,11 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 
 		uint16_t *boneFactorBuf = (uint16_t*)ri.Hunk_AllocateTempMemory( IQModel->num_vertexes * ( 4 * sizeof(uint16_t) ) );
 
-		for (int i = 0; i < IQModel->num_vertexes; i++ ) {
-			boneFactorBuf[ 4 * i + 0 ] = uint16_t(IQModel->blendWeights[ 4 * i + 0 ]) << 8 | IQModel->blendIndexes[ 4 * i + 0 ];
-			boneFactorBuf[ 4 * i + 1 ] = uint16_t(IQModel->blendWeights[ 4 * i + 1 ]) << 8 | IQModel->blendIndexes[ 4 * i + 1 ];
-			boneFactorBuf[ 4 * i + 2 ] = uint16_t(IQModel->blendWeights[ 4 * i + 2 ]) << 8 | IQModel->blendIndexes[ 4 * i + 2 ];
-			boneFactorBuf[ 4 * i + 3 ] = uint16_t(IQModel->blendWeights[ 4 * i + 3 ]) << 8 | IQModel->blendIndexes[ 4 * i + 3 ];
+		for ( int i = 0; i < IQModel->num_vertexes * 4; i++ )
+		{
+			uint16_t weight = static_cast<uint16_t>( std::lround( IQModel->blendWeights[ i ] * 255.0f ) );
+
+			boneFactorBuf[ i ] = ( weight << 8 ) | IQModel->blendIndexes[ i ];
 		}
 		
 		i16vec4_t *qtangentbuf = static_cast<i16vec4_t *>(
