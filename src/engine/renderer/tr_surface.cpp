@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 #include "gl_shader.h"
 #include "Material.h"
+#include "framework/OmpSystem.h"
 
 /*
 ==============================================================================
@@ -1095,7 +1096,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 	// Deform the vertices by the lerped bones.
 	if ( tess.skipTangents )
 	{
-		#pragma omp parallel for
+		#pragma omp parallel for if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1131,7 +1132,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 			BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
 		}
 
-		#pragma omp parallel for
+		#pragma omp parallel for if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1302,7 +1303,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
 			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
-			#pragma omp parallel for
+			#pragma omp parallel for if ( Omp::GetThreads() > 1 )
 			for ( int i = 0; i < surf->num_vertexes; i++ )
 			{
 				shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1346,7 +1347,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
 			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
-			#pragma omp parallel for
+			#pragma omp parallel for if ( Omp::GetThreads() > 1 )
 			for ( int i = 0; i < surf->num_vertexes; i++ )
 			{
 				shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1402,7 +1403,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	{
 		float scale = model->internalScale * backEnd.currentEntity->skeleton.scale;
 
-		#pragma omp parallel for
+		#pragma omp parallel for if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < surf->num_vertexes; i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
