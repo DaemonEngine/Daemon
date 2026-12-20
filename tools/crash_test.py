@@ -174,9 +174,7 @@ class ModuleCrashTests(Test):
 
     def DefaultTests(self, module, engine, tprefix):
         self.Verify(BreakpadCrashTest(module, engine, tprefix, "segfault").Go())
-        if tprefix or not EXE:
-            # apparently abort() is caught on Linux but not Windows
-            self.Verify(BreakpadCrashTest(module, engine, tprefix, "abort").Go())
+        self.Verify(BreakpadCrashTest(module, engine, tprefix, "abort").Go())
         if tprefix:
             self.Verify(BreakpadCrashTest(module, engine, tprefix, "exception").Go())
             self.Verify(BreakpadCrashTest(module, engine, tprefix, "throw").Go())
