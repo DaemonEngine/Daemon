@@ -982,6 +982,44 @@ static void Tess_SurfaceMDV( mdvSurface_t *srf )
 	tess.numVertexes += numVertexes;
 }
 
+static inline void TransformBoneVector( const float matrix[ 3 ][ 3 ], const vec3_t input, vec3_t output )
+ {
+	 output[ 0 ] =
+		matrix[ 0 ][ 0 ] * input[ 0 ] +
+		matrix[ 0 ][ 1 ] * input[ 1 ] +
+		matrix[ 0 ][ 2 ] * input[ 2 ];
+
+	 output[ 1 ] =
+		matrix[ 1 ][ 0 ] * input[ 0 ] +
+		matrix[ 1 ][ 1 ] * input[ 1 ] +
+		matrix[ 1 ][ 2 ] * input[ 2 ];
+
+	 output[ 2 ] =
+		matrix[ 2 ][ 0 ] * input[ 0 ] +
+		matrix[ 2 ][ 1 ] * input[ 1 ] +
+		matrix[ 2 ][ 2 ] * input[ 2 ];
+ }
+
+static inline void BuildBoneRotationMatrix( const transform_t *bone, float matrix[ 3 ][ 3 ] )
+{
+	const float x = bone->rot[ 0 ];
+	const float y = bone->rot[ 1 ];
+	const float z = bone->rot[ 2 ];
+	const float w = bone->rot[ 3 ];
+
+	matrix[ 0 ][ 0 ] = 1.0f - 2.0f * ( y * y + z * z );
+	matrix[ 0 ][ 1 ] = 2.0f * ( x * y - w * z );
+	matrix[ 0 ][ 2 ] = 2.0f * ( x * z + w * y );
+
+	matrix[ 1 ][ 0 ] = 2.0f * ( x * y + w * z );
+	matrix[ 1 ][ 1 ] = 1.0f - 2.0f * ( x * x + z * z );
+	matrix[ 1 ][ 2 ] = 2.0f * ( y * z - w * x );
+
+	matrix[ 2 ][ 0 ] = 2.0f * ( x * z - w * y );
+	matrix[ 2 ][ 1 ] = 2.0f * ( y * z + w * x );
+	matrix[ 2 ][ 2 ] = 1.0f - 2.0f * ( x * x + y * y );
+}
+
 /*
 ==============
 Tess_SurfaceMD5
@@ -1292,6 +1330,13 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 		}
 		else
 		{
+			float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
+
+			for ( int i = 0; i < model->num_joints; i++ )
+			{
+				BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
+			}
+
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
 			byte *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
@@ -1320,18 +1365,21 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 					}
 
 					float weight = *blendWeight * weightFactor;
+
+					const float (*matrix)[ 3 ] = boneRotationMatrices[ *blendIndex ];
+
 					vec3_t tmp;
 
 					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
 					VectorMA( position, weight, tmp, position );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexNormal, tmp );
+					TransformBoneVector( matrix, vertexNormal, tmp );
 					VectorMA( normal, weight, tmp, normal );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexTangent, tmp );
+					TransformBoneVector( matrix, vertexTangent, tmp );
 					VectorMA( tangent, weight, tmp, tangent );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexBitangent, tmp );
+					TransformBoneVector( matrix, vertexBitangent, tmp );
 					VectorMA( binormal, weight, tmp, binormal );
 				}
 
