@@ -45,6 +45,9 @@ static Cvar::Range<Cvar::Cvar<int>> common_ompThreads(
 static Cvar::Range<Cvar::Cvar<int>> common_ompSpinCount(
 	"common.ompSpinCount", "OpenMP spin count", Cvar::NONE, 30000000, -1, 60000000);
 #endif
+
+static Cvar::Range<Cvar::Cvar<int>> common_ompProcBind(
+	"common.ompProcBind", "OpenMP processor bind (0: false, 1: true, 2: close, 3: spread)", Cvar::NONE, 2, 0, 3);
 #endif
 
 namespace Omp {
@@ -134,6 +137,25 @@ static void SetupSpinCount()
 
 	Sys::SetEnv( "GOMP_SPINCOUNT", spinCount.c_str() );
 #endif
+
+	std::string procBind = "FALSE";
+
+	switch ( common_ompProcBind.Get() )
+	{
+		case 1:
+			procBind = "TRUE";
+			break;
+		case 2:
+			procBind = "CLOSE";
+			break;
+		case 3:
+			procBind = "SPREAD";
+			break;
+		default:
+			break;
+	}
+
+	Sys::SetEnv( "OMP_PROC_BIND", procBind.c_str() );
 #endif
 }
 
