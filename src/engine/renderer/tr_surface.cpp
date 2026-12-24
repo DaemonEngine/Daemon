@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 #include "gl_shader.h"
 #include "Material.h"
+#include "framework/OmpSystem.h"
 
 /*
 ==============================================================================
@@ -982,6 +983,44 @@ static void Tess_SurfaceMDV( mdvSurface_t *srf )
 	tess.numVertexes += numVertexes;
 }
 
+static inline void TransformBoneVector( const float matrix[ 3 ][ 3 ], const vec3_t input, vec3_t output )
+ {
+	 output[ 0 ] =
+		matrix[ 0 ][ 0 ] * input[ 0 ] +
+		matrix[ 0 ][ 1 ] * input[ 1 ] +
+		matrix[ 0 ][ 2 ] * input[ 2 ];
+
+	 output[ 1 ] =
+		matrix[ 1 ][ 0 ] * input[ 0 ] +
+		matrix[ 1 ][ 1 ] * input[ 1 ] +
+		matrix[ 1 ][ 2 ] * input[ 2 ];
+
+	 output[ 2 ] =
+		matrix[ 2 ][ 0 ] * input[ 0 ] +
+		matrix[ 2 ][ 1 ] * input[ 1 ] +
+		matrix[ 2 ][ 2 ] * input[ 2 ];
+ }
+
+static inline void BuildBoneRotationMatrix( const transform_t *bone, float matrix[ 3 ][ 3 ] )
+{
+	const float x = bone->rot[ 0 ];
+	const float y = bone->rot[ 1 ];
+	const float z = bone->rot[ 2 ];
+	const float w = bone->rot[ 3 ];
+
+	matrix[ 0 ][ 0 ] = 1.0f - 2.0f * ( y * y + z * z );
+	matrix[ 0 ][ 1 ] = 2.0f * ( x * y - w * z );
+	matrix[ 0 ][ 2 ] = 2.0f * ( x * z + w * y );
+
+	matrix[ 1 ][ 0 ] = 2.0f * ( x * y + w * z );
+	matrix[ 1 ][ 1 ] = 1.0f - 2.0f * ( x * x + z * z );
+	matrix[ 1 ][ 2 ] = 2.0f * ( y * z - w * x );
+
+	matrix[ 2 ][ 0 ] = 2.0f * ( x * z - w * y );
+	matrix[ 2 ][ 1 ] = 2.0f * ( y * z + w * x );
+	matrix[ 2 ][ 2 ] = 1.0f - 2.0f * ( x * x + y * y );
+}
+
 /*
 ==============
 Tess_SurfaceMD5
@@ -1057,7 +1096,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 	// Deform the vertices by the lerped bones.
 	if ( tess.skipTangents )
 	{
-		#pragma omp parallel for
+		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1086,7 +1125,14 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 	}
 	else
 	{
-		#pragma omp parallel for
+		float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
+
+		for ( int i = 0; i < model->numBones; i++ )
+		{
+			BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
+		}
+
+		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1105,18 +1151,20 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 			for ( ; boneWeight < lastWeight; boneWeight++, boneIndex++ )
 			{
+				const float (*matrix)[ 3 ] = boneRotationMatrices[ *boneIndex ];
+
 				vec3_t tmp;
 
 				TransformPoint( &bones[ *boneIndex ], *vertexPosition, tmp );
 				VectorMA( position, *boneWeight, tmp, position );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexNormal, tmp );
+				TransformBoneVector( matrix, *vertexNormal, tmp );
 				VectorMA( normal, *boneWeight, tmp, normal );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexTangent, tmp );
+				TransformBoneVector( matrix, *vertexTangent, tmp );
 				VectorMA( tangent, *boneWeight, tmp, tangent );
 
-				TransformNormalVector( &bones[ *boneIndex ], *vertexBinormal, tmp );
+				TransformBoneVector( matrix, *vertexBinormal, tmp );
 				VectorMA( binormal, *boneWeight, tmp, binormal );
 			}
 
@@ -1250,14 +1298,12 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	// Deform the vertices by the lerped bones.
 	if ( model->num_joints > 0 && model->blendWeights && model->blendIndexes )
 	{
-		const float weightFactor = 1.0f / 255.0f;
-
 		if ( tess.skipTangents )
 		{
 			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			byte *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
-			#pragma omp parallel for
+			#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 			for ( int i = 0; i < surf->num_vertexes; i++ )
 			{
 				shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1267,22 +1313,21 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 				byte *blendIndex = modelBlendIndex + 4 * i;
 				byte *lastBlendIndex = blendIndex + 4;
-				byte *blendWeight = modelBlendWeight + 4 * i;
+				float *blendWeight = modelBlendWeight + 4 * i;
 
 				vec3_t position = {};
 
 				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
 				{
-					if ( *blendWeight == 0 )
+					if ( *blendWeight == 0.0f )
 					{
 						continue;
 					}
 
-					float weight = *blendWeight * weightFactor;
 					vec3_t tmp;
 
 					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, weight, tmp, position );
+					VectorMA( position, *blendWeight, tmp, position );
 				}
 
 				VectorCopy( position, tessVertex->xyz );
@@ -1292,10 +1337,17 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 		}
 		else
 		{
-			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			byte *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
 
-			#pragma omp parallel for
+			for ( int i = 0; i < model->num_joints; i++ )
+			{
+				BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
+			}
+
+			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
+			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+
+			#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 			for ( int i = 0; i < surf->num_vertexes; i++ )
 			{
 				shaderVertex_t *tessVertex = modelTessVertex + i;
@@ -1308,31 +1360,32 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 				byte *blendIndex = modelBlendIndex + 4 * i;
 				byte *lastBlendIndex = blendIndex + 4;
-				byte *blendWeight = modelBlendWeight + 4 * i;
+				float *blendWeight = modelBlendWeight + 4 * i;
 
 				vec3_t position = {}, tangent = {}, binormal = {}, normal = {};
 
 				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
 				{
-					if ( *blendWeight == 0 )
+					if ( *blendWeight == 0.0f )
 					{
 						continue;
 					}
 
-					float weight = *blendWeight * weightFactor;
+					const float (*matrix)[ 3 ] = boneRotationMatrices[ *blendIndex ];
+
 					vec3_t tmp;
 
 					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, weight, tmp, position );
+					VectorMA( position, *blendWeight, tmp, position );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexNormal, tmp );
-					VectorMA( normal, weight, tmp, normal );
+					TransformBoneVector( matrix, vertexNormal, tmp );
+					VectorMA( normal, *blendWeight, tmp, normal );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexTangent, tmp );
-					VectorMA( tangent, weight, tmp, tangent );
+					TransformBoneVector( matrix, vertexTangent, tmp );
+					VectorMA( tangent, *blendWeight, tmp, tangent );
 
-					TransformNormalVector( &bones[ *blendIndex ], vertexBitangent, tmp );
-					VectorMA( binormal, weight, tmp, binormal );
+					TransformBoneVector( matrix, vertexBitangent, tmp );
+					VectorMA( binormal, *blendWeight, tmp, binormal );
 				}
 
 				VectorNormalizeFast( normal );
@@ -1350,7 +1403,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	{
 		float scale = model->internalScale * backEnd.currentEntity->skeleton.scale;
 
-		#pragma omp parallel for
+		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < surf->num_vertexes; i++ )
 		{
 			shaderVertex_t *tessVertex = modelTessVertex + i;
