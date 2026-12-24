@@ -52,7 +52,6 @@ void MSG_InitOOB( msg_t *buf, byte *data, int length );
 void MSG_Clear( msg_t *buf );
 void MSG_WriteData( msg_t *buf, const void *data, int length );
 void MSG_Bitstream( msg_t *buf );
-void MSG_Uncompressed( msg_t *buf );
 
 // TTimo
 // copy a msg_t in case we need to store it as is for a bit
@@ -75,7 +74,6 @@ void  MSG_WriteBigString( msg_t *sb, const char *s );
 
 void  MSG_BeginReading( msg_t *sb );
 void  MSG_BeginReadingOOB( msg_t *sb );
-void  MSG_BeginReadingUncompressed( msg_t *msg );
 
 int   MSG_ReadBits( msg_t *msg, int bits );
 

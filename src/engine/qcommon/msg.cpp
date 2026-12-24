@@ -87,13 +87,6 @@ void MSG_Bitstream( msg_t *buf )
 	buf->oob = false;
 }
 
-void MSG_Uncompressed( msg_t *buf )
-{
-	// align to byte-boundary
-	buf->bit = ( buf->bit + 7 ) & ~7;
-	buf->oob = true;
-}
-
 void MSG_BeginReading( msg_t *msg )
 {
 	msg->readcount = 0;
@@ -106,13 +99,6 @@ void MSG_BeginReadingOOB( msg_t *msg )
 	msg->readcount = 0;
 	msg->bit = 0;
 	msg->oob = true;
-}
-
-void MSG_BeginReadingUncompressed( msg_t *buf )
-{
-	// align to byte-boundary
-	buf->bit = ( buf->bit + 7 ) & ~7;
-	buf->oob = true;
 }
 
 void MSG_Copy( msg_t *buf, byte *data, int length, msg_t *src )
