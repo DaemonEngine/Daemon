@@ -400,10 +400,7 @@ void SV_WriteGamestate(
 			continue;
 		}
 
-		MSG_WriteByte( &msg, svc_baseline );
-		MSG_WriteDeltaEntity( &msg, &nullstate, base, true );
-
-		if ( MAX_MSGLEN - msg.cursize < 128 ) {
+		if ( msg.cursize + MAX_DELTA_ENTITY_SIZE > MAX_MSGLEN - 32 ) {
 			// We have too many entities to put them all into one msg_t, so split it here
 			MSG_WriteByte( &msg, svc_gamestatePartial );
 			sendMessage();
@@ -412,6 +409,9 @@ void SV_WriteGamestate(
 			MSG_WriteLong( &msg, lastClientCommandReceived );
 			MSG_WriteByte( &msg, svc_gamestate );
 		}
+
+		MSG_WriteByte( &msg, svc_baseline );
+		MSG_WriteDeltaEntity( &msg, &nullstate, base, true );
 	}
 
 	MSG_WriteByte( &msg, svc_EOF );

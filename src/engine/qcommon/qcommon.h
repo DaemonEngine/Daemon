@@ -256,6 +256,10 @@ enum svc_ops_e
   svc_EOF
 };
 
+// Intended as a loose upper bound. There is overhead for the presence/absence
+// bits etc., but many fields are less than 32 bits
+#define MAX_DELTA_ENTITY_SIZE ( sizeof( entityState_t ) )
+
 //
 // client to server
 //
