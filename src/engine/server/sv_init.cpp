@@ -63,27 +63,21 @@ static Cvar::Cvar<bool> sv_useBaseline(
 SV_SetConfigstring
 ===============
 */
-void SV_SetConfigstring( int index, const char *val )
+void SV_SetConfigstring( int index, Str::StringRef val )
 {
 	if ( index < 0 || index >= MAX_CONFIGSTRINGS )
 	{
 		Sys::Drop( "SV_SetConfigstring: bad index %i", index );
 	}
 
-	if ( !val )
-	{
-		val = "";
-	}
-
 	// don't bother broadcasting an update if no change
-	if ( !strcmp( val, sv.configstrings[ index ] ) )
+	if ( val == sv.configstrings[ index ] )
 	{
 		return;
 	}
 
 	// change the string in sv
-	Z_Free( sv.configstrings[ index ] );
-	sv.configstrings[ index ] = CopyString( val );
+	sv.configstrings[ index ] = val;
 	sv.configstringsmodified[ index ] = true;
 }
 
@@ -96,10 +90,8 @@ static void SendConfigStringToClient( int cs, client_t *cl )
 	char *out = buf;
 	bool first = true;
 	
-	for ( const char *in = sv.configstrings[ cs ]; ; )
+	for ( char c : sv.configstrings[ cs ] )
 	{
-		char c = *in++;
-
 		// '$' does not need to be escaped as it is not interpreted in the context of a server command
 		if ( c == '\\' || c == '"' )
 		{
@@ -107,11 +99,6 @@ static void SendConfigStringToClient( int cs, client_t *cl )
 		}
 
 		*out++ = c;
-
-		if ( !c )
-		{
-			break;
-		}
 
 		if ( out >= limit )
 		{
@@ -182,13 +169,7 @@ void SV_GetConfigstring( int index, char *buffer, int bufferSize )
 		Sys::Drop( "SV_GetConfigstring: bad index %i", index );
 	}
 
-	if ( !sv.configstrings[ index ] )
-	{
-		buffer[ 0 ] = 0;
-		return;
-	}
-
-	Q_strncpyz( buffer, sv.configstrings[ index ], bufferSize );
+	Q_strncpyz( buffer, sv.configstrings[ index ].c_str(), bufferSize );
 }
 
 /*
@@ -400,16 +381,6 @@ SV_ClearServer
 */
 void SV_ClearServer()
 {
-	int i;
-
-	for ( i = 0; i < MAX_CONFIGSTRINGS; i++ )
-	{
-		if ( sv.configstrings[ i ] )
-		{
-			Z_Free( sv.configstrings[ i ] );
-		}
-	}
-
 	ResetStruct( sv );
 }
 
@@ -449,13 +420,6 @@ void SV_SpawnServer(std::string pakname, std::string mapname)
 
 	// wipe the entire per-level structure
 	SV_ClearServer();
-
-	// allocate empty config strings
-	for ( i = 0; i < MAX_CONFIGSTRINGS; i++ )
-	{
-		sv.configstrings[ i ] = CopyString( "" );
-		sv.configstringsmodified[ i ] = false;
-	}
 
 	// init client structures and svs.numSnapshotEntities
 	if ( !Cvar_VariableValue( "sv_running" ) )

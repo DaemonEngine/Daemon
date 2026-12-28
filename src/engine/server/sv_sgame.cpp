@@ -495,7 +495,7 @@ void GameVM::QVMSyscall(int syscallNum, Util::Reader& reader, IPC::Channel& chan
 
 	case G_SET_CONFIGSTRING:
 		IPC::HandleMsg<SetConfigStringMsg>(channel, std::move(reader), [this](int index, std::string val) {
-			SV_SetConfigstring(index, val.c_str());
+			SV_SetConfigstring(index, val);
 		});
 		break;
 

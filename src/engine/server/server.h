@@ -71,7 +71,7 @@ struct server_t
 	int             timeResidual; // <= 1000 / sv_frame->value
 	int             nextFrameTime; // when time > nextFrameTime, process world
 
-	char            *configstrings[ MAX_CONFIGSTRINGS ];
+	GameStateCSs configstrings;
 	bool        configstringsmodified[ MAX_CONFIGSTRINGS ];
 	svEntity_t      svEntities[ MAX_GENTITIES ];
 
@@ -333,7 +333,7 @@ void       SV_MasterShutdown();
 // sv_init.c
 //
 void SV_UpdateConfigStrings();
-void SV_SetConfigstring( int index, const char *val );
+void SV_SetConfigstring( int index, Str::StringRef val );
 void SV_UpdateConfigStrings();
 void SV_GetConfigstring( int index, char *buffer, int bufferSize );
 void SV_SetConfigstringRestrictions( int index, const clientList_t *clientList );
