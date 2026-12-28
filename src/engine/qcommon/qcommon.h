@@ -269,6 +269,13 @@ enum clc_ops_e
   clc_EOF,
 };
 
+// sv_client.cpp
+void SV_WriteGamestate(
+	msg_t &msg, int clientNum, int serverReliableSequence, int lastClientCommandReceived,
+	const GameStateCSs &configstrings,
+	std::function<const entityState_t *( int )> baseline,
+	std::function<void()> sendMessage );
+
 /*
 ==============================================================
 
