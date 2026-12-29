@@ -1127,6 +1127,7 @@ struct MD5SkinCacheEntry
 };
 
 static std::vector<MD5SkinCacheEntry> md5SkinCache;
+static size_t md5SkinCacheCount = 0;
 static int md5SkinCacheFrame = -1;
 
 static MD5SkinCacheEntry* FindMD5SkinCache(
@@ -1140,8 +1141,10 @@ static MD5SkinCacheEntry* FindMD5SkinCache(
 	uint64_t poseHash = SkinCacheHashBones( bones, model->numBones );
 	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
 
-	for ( MD5SkinCacheEntry& entry : md5SkinCache )
+	for ( size_t i = 0; i < md5SkinCacheCount; i++ )
 	{
+		MD5SkinCacheEntry& entry = md5SkinCache[ i ];
+
 		if ( entry.hash == hash
 			// To rule out hash collisions.
 			&& entry.model == model
@@ -1168,8 +1171,15 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 {
 	if ( md5SkinCacheFrame != tr.frameCount )
 	{
-		md5SkinCache.clear();
+		md5SkinCacheCount = 0;
 		md5SkinCacheFrame = tr.frameCount;
+
+		const int clearInterval = r_cpuVertexSkinningCacheClearInterval.Get();
+
+		if ( clearInterval == 0 || ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
+		{
+			md5SkinCache.clear();
+		}
 	}
 
 	md5Model_t *model = srf->model;
@@ -1243,11 +1253,17 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 		? FindMD5SkinCache( hash, model, srf, tess.skipTangents, bones, model->numBones )
 		: nullptr;
 
-	MD5SkinCacheEntry entry;
 	SkinCacheVertex* cacheVertices = nullptr;
 
 	if ( cacheable && !cached )
 	{
+		if ( md5SkinCacheCount == md5SkinCache.size() )
+		{
+			md5SkinCache.emplace_back();
+		}
+
+		MD5SkinCacheEntry& entry = md5SkinCache[ md5SkinCacheCount++ ];
+
 		entry.hash = hash;
 		entry.model = model;
 		entry.surface = srf;
@@ -1384,9 +1400,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 	if ( cacheVertices )
 	{
-		md5SkinCache.push_back( std::move( entry ) );
-
-		const MD5SkinCacheEntry& stored = md5SkinCache.back();
+		const MD5SkinCacheEntry& stored = md5SkinCache[ md5SkinCacheCount - 1 ];
 
 		// OpenMP overhead may be too high.
 		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
