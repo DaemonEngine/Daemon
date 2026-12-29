@@ -1055,6 +1055,42 @@ static bool SkinCacheBonesEqual(
 	return true;
 }
 
+struct MD5SkinCacheEntry
+{
+	const md5Model_t* model;
+	const md5Surface_t* surface;
+	bool skipTangents;
+	int numBones;
+
+	std::vector<transform_t> bones;
+	std::vector<SkinCacheVertex> vertices;
+};
+
+static std::vector<MD5SkinCacheEntry> md5SkinCache;
+static int md5SkinCacheFrame = -1;
+
+static MD5SkinCacheEntry* FindMD5SkinCache(
+	const md5Model_t* model,
+	const md5Surface_t* surface,
+	bool skipTangents,
+	const transform_t* bones,
+	int numBones )
+{
+	for ( MD5SkinCacheEntry& entry : md5SkinCache )
+	{
+		if ( entry.model == model
+			&& entry.surface == surface
+			&& entry.skipTangents == skipTangents
+			&& entry.numBones == numBones
+			&& SkinCacheBonesEqual( entry.bones, bones, numBones ) )
+		{
+			return &entry;
+		}
+	}
+
+	return nullptr;
+}
+
 /*
 ==============
 Tess_SurfaceMD5
@@ -1064,6 +1100,12 @@ Defines ATTR_POSITION, ATTR_TEXCOORD, and maybe ATTR_QTANGENT
 */
 static void Tess_SurfaceMD5( md5Surface_t *srf )
 {
+	if ( md5SkinCacheFrame != tr.frameCount )
+	{
+		md5SkinCache.clear();
+		md5SkinCacheFrame = tr.frameCount;
+	}
+
 	md5Model_t *model = srf->model;
 
 	GLIMP_LOGCOMMENT( "--- Tess_SurfaceMD5 ---" );
@@ -1127,12 +1169,64 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 	shaderVertex_t *modelTessVertex = tess.verts + tess.numVertexes;
 
+	bool cacheable = r_cpuVertexSkinningCache.Get() && model->numBones > 0;
+
+	MD5SkinCacheEntry* cached = cacheable
+		? FindMD5SkinCache( model, srf, tess.skipTangents, bones, model->numBones )
+		: nullptr;
+
+	MD5SkinCacheEntry entry;
+	SkinCacheVertex* cacheVertices = nullptr;
+
+	if ( cacheable && !cached )
+	{
+		entry.model = model;
+		entry.surface = srf;
+		entry.skipTangents = tess.skipTangents;
+		entry.numBones = model->numBones;
+		entry.bones.assign( bones, bones + model->numBones );
+		entry.vertices.resize( srf->numVerts );
+
+		cacheVertices = entry.vertices.data();
+	}
+
+	/* Note: Write skinned vertices into the cache buffer, then copy them to
+	the tessellation buffer. Writing them into the tessellation buffer first
+	and copying them into the cache afterwards is very slow on some CPUs. */
+
+	if ( cached )
+	{
+		// OpenMP overhead may be too high.
+		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
+		{
+			shaderVertex_t* dst = modelTessVertex + i;
+			const SkinCacheVertex& src = cached->vertices[ i ];
+
+			VectorCopy( src.xyz, dst->xyz );
+
+			// Avoid the branching, it's not a problem to copy undefined data to unused memory.
+			// if ( !tess.skipTangents )
+			{
+				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
+			}
+
+			Vector2Copy( surfaceVertex[ i ].texCoords, dst->texCoords );
+		}
+
+		tess.numIndexes += numIndexes;
+		tess.numVertexes += srf->numVerts;
+
+		return;
+	}
+
 	// Deform the vertices by the lerped bones.
 	if ( tess.skipTangents )
 	{
 		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
+			SkinCacheVertex *cacheVertex = cacheVertices + i;
 			shaderVertex_t *tessVertex = modelTessVertex + i;
 			md5Vertex_t *vertex = surfaceVertex + i;
 
@@ -1152,7 +1246,9 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 				VectorMA( position, *boneWeight, tmp, position );
 			}
 
-			VectorCopy( position, tessVertex->xyz );
+			vec3_t *xyz = cacheVertices ? &cacheVertex->xyz : &tessVertex->xyz;
+
+			VectorCopy( position, *xyz );
 
 			Vector2Copy( vertex->texCoords, tessVertex->texCoords );
 		}
@@ -1169,6 +1265,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
 		{
+			SkinCacheVertex *cacheVertex = cacheVertices + i;
 			shaderVertex_t *tessVertex = modelTessVertex + i;
 			md5Vertex_t *vertex = surfaceVertex + i;
 
@@ -1205,11 +1302,37 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 			VectorNormalizeFast( normal );
 			VectorNormalizeFast( tangent );
 			VectorNormalizeFast( binormal );
-			VectorCopy( position, tessVertex->xyz );
 
-			R_TBNtoQtangentsFast( tangent, binormal, normal, tessVertex->qtangents );
+			vec3_t *xyz = cacheVertices ? &cacheVertex->xyz : &tessVertex->xyz;
+			i16vec4_t *qtangents = cacheVertices ? &cacheVertex->qtangents : &tessVertex->qtangents;
+
+			VectorCopy( position, *xyz );
+			R_TBNtoQtangentsFast( tangent, binormal, normal, *qtangents );
 
 			Vector2Copy( vertex->texCoords, tessVertex->texCoords );
+		}
+	}
+
+	if ( cacheVertices )
+	{
+		md5SkinCache.push_back( std::move( entry ) );
+
+		const MD5SkinCacheEntry& stored = md5SkinCache.back();
+
+		// OpenMP overhead may be too high.
+		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+		for ( int i = 0; i < static_cast<int>( srf->numVerts ); i++ )
+		{
+			shaderVertex_t* dst = modelTessVertex + i;
+			const SkinCacheVertex& src = stored.vertices[ i ];
+
+			VectorCopy( src.xyz, dst->xyz );
+
+			// Avoid the branching, it's not a problem to copy undefined data to unused memory.
+			// if ( !tess.skipTangents )
+			{
+				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
+			}
 		}
 	}
 
