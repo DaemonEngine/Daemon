@@ -46,6 +46,11 @@ use the shader system.
 static Cvar::Cvar<bool> r_cpuVertexSkinningCache(
 	"r_cpuVertexSkinningCache", "Cache CPU-skinned model vertices within the current frame", Cvar::NONE, true );
 
+static Cvar::Range<Cvar::Cvar<int>> r_cpuVertexSkinningCacheClearInterval(
+    "r_cpuVertexSkinningCacheClearInterval",
+    "Frames between releasing CPU skin cache allocations (-1 disables periodic release)",
+    Cvar::NONE, 600, -1, 1000000	);
+
 static transform_t bones[ MAX_BONES ];
 
 /*
@@ -1418,6 +1423,7 @@ struct IQMSkinCacheEntry
 };
 
 static std::vector<IQMSkinCacheEntry> iqmSkinCache;
+static size_t iqmSkinCacheCount = 0;
 static int iqmSkinCacheFrame = -1;
 
 static IQMSkinCacheEntry* FindIQMSkinCache(
@@ -1431,8 +1437,10 @@ static IQMSkinCacheEntry* FindIQMSkinCache(
 	uint64_t poseHash = SkinCacheHashBones( bones, numBones );
 	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
 
-	for ( IQMSkinCacheEntry& entry : iqmSkinCache )
+	for ( size_t i = 0; i < iqmSkinCacheCount; i++ )
 	{
+		IQMSkinCacheEntry& entry = iqmSkinCache[ i ];
+
 		if ( entry.hash == hash
 			// To rule out hash collisions.
 			&& entry.model == model
@@ -1459,8 +1467,15 @@ If not using a VBO, defines ATTR_POSITION, ATTR_TEXCOORD, and maybe ATTR_QTANGEN
 void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	if ( iqmSkinCacheFrame != tr.frameCount )
 	{
-		iqmSkinCache.clear();
+		iqmSkinCacheCount = 0;
 		iqmSkinCacheFrame = tr.frameCount;
+	
+		const int clearInterval = r_cpuVertexSkinningCacheClearInterval.Get();
+
+		if ( clearInterval == 0 || ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
+		{
+			iqmSkinCache.clear();
+		}
 	}
 
 	IQModel_t *model = surf->data;
@@ -1574,11 +1589,17 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 		? FindIQMSkinCache( hash, model, surf, tess.skipTangents, bones, model->num_joints )
 		: nullptr;
 
-	IQMSkinCacheEntry entry;
 	SkinCacheVertex* cacheVertices = nullptr;
 
 	if ( cacheable && !cached )
 	{
+		if ( iqmSkinCacheCount == iqmSkinCache.size() )
+		{
+			iqmSkinCache.emplace_back();
+		}
+
+		IQMSkinCacheEntry& entry = iqmSkinCache[ iqmSkinCacheCount++ ];
+
 		entry.hash = hash;
 		entry.model = model;
 		entry.surface = surf;
@@ -1758,9 +1779,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 	if ( cacheVertices )
 	{
-		iqmSkinCache.push_back( std::move( entry ) );
-
-		const IQMSkinCacheEntry& stored = iqmSkinCache.back();
+		const IQMSkinCacheEntry& stored = iqmSkinCache[ iqmSkinCacheCount - 1 ];
 
 		// OpenMP overhead may be too high.
 		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
