@@ -73,7 +73,6 @@ Cvar::Range<Cvar::Cvar<int>> cl_timeNudge("cl_timeNudge", "ms to extrapolate/int
 cvar_t *cl_showTimeDelta;
 
 cvar_t *cl_shownet = nullptr; // NERVE - SMF - This is referenced in msg.c and we need to make sure it is nullptr
-cvar_t *cl_showSend;
 
 Cvar::Cvar<bool> cvar_demo_status_isrecording(
     "demo.status.isrecording",
@@ -2294,7 +2293,6 @@ void CL_Init()
 	// register our variables
 	//
 	cl_shownet = Cvar_Get( "cl_shownet", "0", CVAR_TEMP );
-	cl_showSend = Cvar_Get( "cl_showSend", "0", CVAR_TEMP );
 	cl_showTimeDelta = Cvar_Get( "cl_showTimeDelta", "0", CVAR_TEMP );
 
 	// userinfo

@@ -920,11 +920,6 @@ void CL_WritePacket()
 
 	if ( count >= 1 )
 	{
-		if ( cl_showSend->integer )
-		{
-			Log::Notice( "(%i)", count );
-		}
-
 		// begin a client move command
 		if ( cl_nodelta.Get() || !cl.snap.valid || clc.demowaiting || clc.serverMessageSequence != cl.snap.messageNum )
 		{
@@ -957,11 +952,6 @@ void CL_WritePacket()
 	cl.outPackets[ packetNum ].p_cmdNumber = cl.cmdNumber;
 	clc.lastPacketSentTime = cls.realtime;
 
-	if ( cl_showSend->integer )
-	{
-		Log::Notice("%i ", buf.cursize );
-	}
-
 	MSG_WriteByte( &buf, clc_EOF );
 	Netchan_Transmit( &clc.netchan, buf.cursize, buf.data );
 
@@ -972,11 +962,7 @@ void CL_WritePacket()
 	// added a WARNING message, we'll see if there are legit situations where this happens
 	while ( clc.netchan.unsentFragments )
 	{
-		if ( cl_showSend->integer )
-		{
-			Log::Warn( "unsent fragments (not supposed to happen!)" );
-		}
-
+		Log::Warn( "unsent fragments (not supposed to happen!)" );
 		Netchan_TransmitNextFragment( &clc.netchan );
 	}
 }
@@ -1002,11 +988,6 @@ void CL_SendCmd()
 	// don't send a packet if the last packet was sent too recently
 	if ( !CL_ReadyToSendPacket() )
 	{
-		if ( cl_showSend->integer )
-		{
-			Log::Notice( ". " );
-		}
-
 		return;
 	}
 
