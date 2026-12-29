@@ -21,6 +21,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 // tr_surface.c
+#include <cstring>
+
 #include "tr_local.h"
 #include "gl_shader.h"
 #include "Material.h"
@@ -40,6 +42,9 @@ It is safe to actually issue drawing commands here if you don't want to
 use the shader system.
 ==============================================================================
 */
+
+static Cvar::Cvar<bool> r_cpuVertexSkinningCache(
+	"r_cpuVertexSkinningCache", "Cache CPU-skinned model vertices within the current frame", Cvar::NONE, true );
 
 static transform_t bones[ MAX_BONES ];
 
@@ -1021,6 +1026,35 @@ static inline void BuildBoneRotationMatrix( const transform_t *bone, float matri
 	matrix[ 2 ][ 2 ] = 1.0f - 2.0f * ( x * x + y * y );
 }
 
+struct SkinCacheVertex
+{
+	vec3_t xyz;
+	i16vec4_t qtangents;
+};
+
+static bool SkinCacheBonesEqual(
+	const std::vector<transform_t>& cachedBones,
+	const transform_t* bones,
+	int numBones )
+{
+	if ( static_cast<int>( cachedBones.size() ) != numBones )
+	{
+		return false;
+	}
+
+	for ( int i = 0; i < numBones; i++ )
+	{
+		if ( std::memcmp( cachedBones[ i ].rot, bones[ i ].rot, sizeof( quat_t ) ) != 0
+			|| std::memcmp( cachedBones[ i ].trans, bones[ i ].trans, sizeof( vec3_t ) ) != 0
+			|| cachedBones[ i ].scale != bones[ i ].scale )
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
 /*
 ==============
 Tess_SurfaceMD5
@@ -1183,6 +1217,42 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 	tess.numVertexes += srf->numVerts;
 }
 
+struct IQMSkinCacheEntry
+{
+	const IQModel_t* model;
+	const srfIQModel_t* surface;
+	bool skipTangents;
+	int numBones;
+
+	std::vector<transform_t> bones;
+	std::vector<SkinCacheVertex> vertices;
+};
+
+static std::vector<IQMSkinCacheEntry> iqmSkinCache;
+static int iqmSkinCacheFrame = -1;
+
+static IQMSkinCacheEntry* FindIQMSkinCache(
+	const IQModel_t* model,
+	const srfIQModel_t* surface,
+	bool skipTangents,
+	const transform_t* bones,
+	int numBones )
+{
+	for ( IQMSkinCacheEntry& entry : iqmSkinCache )
+	{
+		if ( entry.model == model
+			&& entry.surface == surface
+			&& entry.skipTangents == skipTangents
+			&& entry.numBones == numBones
+			&& SkinCacheBonesEqual( entry.bones, bones, numBones ) )
+		{
+			return &entry;
+		}
+	}
+
+	return nullptr;
+}
+
 /*
 =================
 Tess_SurfaceIQM
@@ -1192,6 +1262,12 @@ If not using a VBO, defines ATTR_POSITION, ATTR_TEXCOORD, and maybe ATTR_QTANGEN
 =================
 */
 void Tess_SurfaceIQM( srfIQModel_t *surf ) {
+	if ( iqmSkinCacheFrame != tr.frameCount )
+	{
+		iqmSkinCache.clear();
+		iqmSkinCacheFrame = tr.frameCount;
+	}
+
 	IQModel_t *model = surf->data;
 	int offset = tess.numVertexes - surf->first_vertex;
 
@@ -1295,57 +1371,172 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	float *modelTexcoord = model->texcoords + 2 * firstVertex;
 	shaderVertex_t *modelTessVertex = tess.verts + tess.numVertexes;
 
-	// Deform the vertices by the lerped bones.
-	if ( model->num_joints > 0 && model->blendWeights && model->blendIndexes )
+	bool cacheable = r_cpuVertexSkinningCache.Get() && model->num_joints > 0 && model->blendWeights && model->blendIndexes;
+
+	IQMSkinCacheEntry* cached = cacheable
+		? FindIQMSkinCache( model, surf, tess.skipTangents, bones, model->num_joints )
+		: nullptr;
+
+	IQMSkinCacheEntry entry;
+	SkinCacheVertex* cacheVertices = nullptr;
+
+	if ( cacheable && !cached )
 	{
-		if ( tess.skipTangents )
+		entry.model = model;
+		entry.surface = surf;
+		entry.skipTangents = tess.skipTangents;
+		entry.numBones = model->num_joints;
+		entry.bones.assign( bones, bones + model->num_joints );
+		entry.vertices.resize( surf->num_vertexes );
+
+		cacheVertices = entry.vertices.data();
+	}
+
+	/* Note: Write skinned vertices into the cache buffer, then copy them to
+	the tessellation buffer. Writing them into the tessellation buffer first
+	and copying them into the cache afterwards is very slow on some CPUs. */
+
+	if ( cached )
+	{
+		// OpenMP overhead may be too high.
+		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+		for ( int i = 0; i < surf->num_vertexes; i++ )
 		{
-			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			shaderVertex_t* dst = modelTessVertex + i;
+			const SkinCacheVertex& src = cached->vertices[ i ];
 
-			#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
-			for ( int i = 0; i < surf->num_vertexes; i++ )
+			VectorCopy( src.xyz, dst->xyz );
+
+			// Avoid the branching, it's not a problem to copy undefined data to unused memory.
+			// if ( !tess.skipTangents )
 			{
-				shaderVertex_t *tessVertex = modelTessVertex + i;
+				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
+			}
 
-				float *vertexPosition = modelPosition + 3 * i;
-				float *vertexTexcoord = modelTexcoord + 2 * i;
+			Vector2Copy( modelTexcoord + 2 * i, dst->texCoords );
+		}
 
-				byte *blendIndex = modelBlendIndex + 4 * i;
-				byte *lastBlendIndex = blendIndex + 4;
-				float *blendWeight = modelBlendWeight + 4 * i;
+		tess.numIndexes += numIndexes;
+		tess.numVertexes += surf->num_vertexes;
 
-				vec3_t position = {};
+		return;
+	}
+	else
+	{
+		// Deform the vertices by the lerped bones.
+		if ( model->num_joints > 0 && model->blendWeights && model->blendIndexes )
+		{
+			if ( tess.skipTangents )
+			{
+				byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
+				float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
-				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
+				#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+				for ( int i = 0; i < surf->num_vertexes; i++ )
 				{
-					if ( *blendWeight == 0.0f )
+					SkinCacheVertex *cacheVertex = cacheVertices + i;
+					shaderVertex_t *tessVertex = modelTessVertex + i;
+
+					float *vertexPosition = modelPosition + 3 * i;
+					float *vertexTexcoord = modelTexcoord + 2 * i;
+
+					byte *blendIndex = modelBlendIndex + 4 * i;
+					byte *lastBlendIndex = blendIndex + 4;
+					float *blendWeight = modelBlendWeight + 4 * i;
+
+					vec3_t position = {};
+
+					for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
 					{
-						continue;
+						if ( *blendWeight == 0.0f )
+						{
+							continue;
+						}
+
+						vec3_t tmp;
+
+						TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
+						VectorMA( position, *blendWeight, tmp, position );
 					}
 
-					vec3_t tmp;
+					vec3_t *xyz = cacheVertices ? &cacheVertex->xyz : &tessVertex->xyz;
 
-					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, *blendWeight, tmp, position );
+					VectorCopy( position, *xyz );
+
+					Vector2Copy( vertexTexcoord, tessVertex->texCoords );
+				}
+			}
+			else
+			{
+				float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
+
+				for ( int i = 0; i < model->num_joints; i++ )
+				{
+					BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
 				}
 
-				VectorCopy( position, tessVertex->xyz );
+				byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
+				float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
 
-				Vector2Copy( vertexTexcoord, tessVertex->texCoords );
+				#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+				for ( int i = 0; i < surf->num_vertexes; i++ )
+				{
+					SkinCacheVertex *cacheVertex = cacheVertices + i;
+					shaderVertex_t *tessVertex = modelTessVertex + i;
+
+					float *vertexPosition = modelPosition + 3 * i;
+					float *vertexNormal = modelNormal + 3 * i;
+					float *vertexTangent = modelTangent + 3 * i;
+					float *vertexBitangent = modelBitangent + 3 * i;
+					float *vertexTexcoord = modelTexcoord + 2 * i;
+
+					byte *blendIndex = modelBlendIndex + 4 * i;
+					byte *lastBlendIndex = blendIndex + 4;
+					float *blendWeight = modelBlendWeight + 4 * i;
+
+					vec3_t position = {}, tangent = {}, binormal = {}, normal = {};
+
+					for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
+					{
+						if ( *blendWeight == 0.0f )
+						{
+							continue;
+						}
+
+						const float (*matrix)[ 3 ] = boneRotationMatrices[ *blendIndex ];
+
+						vec3_t tmp;
+
+						TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
+						VectorMA( position, *blendWeight, tmp, position );
+
+						TransformBoneVector( matrix, vertexNormal, tmp );
+						VectorMA( normal, *blendWeight, tmp, normal );
+
+						TransformBoneVector( matrix, vertexTangent, tmp );
+						VectorMA( tangent, *blendWeight, tmp, tangent );
+
+						TransformBoneVector( matrix, vertexBitangent, tmp );
+						VectorMA( binormal, *blendWeight, tmp, binormal );
+					}
+
+					VectorNormalizeFast( normal );
+					VectorNormalizeFast( tangent );
+					VectorNormalizeFast( binormal );
+
+					vec3_t *xyz = cacheVertices ? &cacheVertex->xyz : &tessVertex->xyz;
+					i16vec4_t *qtangents = cacheVertices ? &cacheVertex->qtangents : &tessVertex->qtangents;
+
+					VectorCopy( position, *xyz );
+					R_TBNtoQtangentsFast( tangent, binormal, normal, *qtangents );
+
+					Vector2Copy( vertexTexcoord, tessVertex->texCoords );
+				}
 			}
 		}
 		else
 		{
-			float boneRotationMatrices[ MAX_BONES ][ 3 ][ 3 ];
-
-			for ( int i = 0; i < model->num_joints; i++ )
-			{
-				BuildBoneRotationMatrix( &bones[ i ], boneRotationMatrices[ i ] );
-			}
-
-			byte *modelBlendIndex = model->blendIndexes + 4 * firstVertex;
-			float *modelBlendWeight = model->blendWeights + 4 * firstVertex;
+			float scale = model->internalScale * backEnd.currentEntity->skeleton.scale;
 
 			#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 			for ( int i = 0; i < surf->num_vertexes; i++ )
@@ -1358,67 +1549,35 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 				float *vertexBitangent = modelBitangent + 3 * i;
 				float *vertexTexcoord = modelTexcoord + 2 * i;
 
-				byte *blendIndex = modelBlendIndex + 4 * i;
-				byte *lastBlendIndex = blendIndex + 4;
-				float *blendWeight = modelBlendWeight + 4 * i;
+				VectorScale( vertexPosition, scale, tessVertex->xyz );
 
-				vec3_t position = {}, tangent = {}, binormal = {}, normal = {};
-
-				for ( ; blendIndex < lastBlendIndex; blendIndex++, blendWeight++ )
-				{
-					if ( *blendWeight == 0.0f )
-					{
-						continue;
-					}
-
-					const float (*matrix)[ 3 ] = boneRotationMatrices[ *blendIndex ];
-
-					vec3_t tmp;
-
-					TransformPoint( &bones[ *blendIndex ], vertexPosition, tmp );
-					VectorMA( position, *blendWeight, tmp, position );
-
-					TransformBoneVector( matrix, vertexNormal, tmp );
-					VectorMA( normal, *blendWeight, tmp, normal );
-
-					TransformBoneVector( matrix, vertexTangent, tmp );
-					VectorMA( tangent, *blendWeight, tmp, tangent );
-
-					TransformBoneVector( matrix, vertexBitangent, tmp );
-					VectorMA( binormal, *blendWeight, tmp, binormal );
-				}
-
-				VectorNormalizeFast( normal );
-				VectorNormalizeFast( tangent );
-				VectorNormalizeFast( binormal );
-				VectorCopy( position, tessVertex->xyz );
-
-				R_TBNtoQtangentsFast( tangent, binormal, normal, tessVertex->qtangents );
+				R_TBNtoQtangentsFast( vertexTangent, vertexBitangent, vertexNormal, tessVertex->qtangents );
 
 				Vector2Copy( vertexTexcoord, tessVertex->texCoords );
 			}
 		}
 	}
-	else
-	{
-		float scale = model->internalScale * backEnd.currentEntity->skeleton.scale;
 
-		#pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
+	if ( cacheVertices )
+	{
+		iqmSkinCache.push_back( std::move( entry ) );
+
+		const IQMSkinCacheEntry& stored = iqmSkinCache.back();
+
+		// OpenMP overhead may be too high.
+		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
 		for ( int i = 0; i < surf->num_vertexes; i++ )
 		{
-			shaderVertex_t *tessVertex = modelTessVertex + i;
+			shaderVertex_t* dst = modelTessVertex + i;
+			const SkinCacheVertex& src = stored.vertices[ i ];
 
-			float *vertexPosition = modelPosition + 3 * i;
-			float *vertexNormal = modelNormal + 3 * i;
-			float *vertexTangent = modelTangent + 3 * i;
-			float *vertexBitangent = modelBitangent + 3 * i;
-			float *vertexTexcoord = modelTexcoord + 2 * i;
+			VectorCopy( src.xyz, dst->xyz );
 
-			VectorScale( vertexPosition, scale, tessVertex->xyz );
-
-			R_TBNtoQtangentsFast( vertexTangent, vertexBitangent, vertexNormal, tessVertex->qtangents );
-
-			Vector2Copy( vertexTexcoord, tessVertex->texCoords );
+			// Avoid the branching, it's not a problem to copy undefined data to unused memory.
+			// if ( !tess.skipTangents )
+			{
+				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
+			}
 		}
 	}
 
