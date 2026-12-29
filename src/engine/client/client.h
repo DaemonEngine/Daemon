@@ -372,7 +372,6 @@ extern Cvar::Cvar<bool> cl_nodelta;
 extern Cvar::Range<Cvar::Cvar<int>> cl_maxpackets;
 extern Cvar::Range<Cvar::Cvar<int>> cl_packetdup;
 extern cvar_t *cl_shownet;
-extern cvar_t *cl_showSend;
 extern Cvar::Range<Cvar::Cvar<int>> cl_timeNudge;
 extern cvar_t *cl_showTimeDelta;
 
