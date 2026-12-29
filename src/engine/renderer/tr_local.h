@@ -1897,6 +1897,8 @@ uint64_t FNV1AHashBytes( uint64_t hash, const void* data, size_t size );
 		md5Weight_t       *weights;
 
 		struct md5Model_t *model;
+
+		uint64_t skinCacheBaseHash;
 	};
 
 	struct md5Bone_t

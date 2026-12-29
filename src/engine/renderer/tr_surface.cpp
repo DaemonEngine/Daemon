@@ -1110,6 +1110,8 @@ static inline uint64_t SkinCacheHashCombine( uint64_t a, uint64_t b )
 
 struct MD5SkinCacheEntry
 {
+	uint64_t hash;
+
 	const md5Model_t* model;
 	const md5Surface_t* surface;
 	bool skipTangents;
@@ -1123,15 +1125,21 @@ static std::vector<MD5SkinCacheEntry> md5SkinCache;
 static int md5SkinCacheFrame = -1;
 
 static MD5SkinCacheEntry* FindMD5SkinCache(
+	uint64_t& hash,
 	const md5Model_t* model,
 	const md5Surface_t* surface,
 	bool skipTangents,
 	const transform_t* bones,
 	int numBones )
 {
+	uint64_t poseHash = SkinCacheHashBones( bones, model->numBones );
+	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
+
 	for ( MD5SkinCacheEntry& entry : md5SkinCache )
 	{
-		if ( entry.model == model
+		if ( entry.hash == hash
+			// To rule out hash collisions.
+			&& entry.model == model
 			&& entry.surface == surface
 			&& entry.skipTangents == skipTangents
 			&& entry.numBones == numBones
@@ -1224,8 +1232,10 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 	bool cacheable = r_cpuVertexSkinningCache.Get() && model->numBones > 0;
 
+	uint64_t hash = 0;
+
 	MD5SkinCacheEntry* cached = cacheable
-		? FindMD5SkinCache( model, srf, tess.skipTangents, bones, model->numBones )
+		? FindMD5SkinCache( hash, model, srf, tess.skipTangents, bones, model->numBones )
 		: nullptr;
 
 	MD5SkinCacheEntry entry;
@@ -1233,6 +1243,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 	if ( cacheable && !cached )
 	{
+		entry.hash = hash;
 		entry.model = model;
 		entry.surface = srf;
 		entry.skipTangents = tess.skipTangents;
