@@ -404,6 +404,7 @@ int  SV_BotGetConsoleMessage( int client, char *buf, int size );
 void     SV_Netchan_Transmit( client_t *client, msg_t *msg );
 void     SV_Netchan_TransmitNextFragment( client_t *client );
 void     SV_Netchan_FreeQueue( client_t *client );
+size_t SV_Netchan_NumQueued( client_t *client );
 
 //bani - cl->downloadnotify
 #define DLNOTIFY_REDIRECT 0x00000001 // "Redirecting client ..."

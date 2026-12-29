@@ -337,11 +337,6 @@ void SV_SendClientGameState( client_t *client )
 	Log::Debug( "Going from CS_CONNECTED to CS_PRIMED for %s", client->name );
 	client->state = clientState_t::CS_PRIMED;
 
-	// when we receive the first packet from the client, we will
-	// notice that it is from a different serverid and that the
-	// gamestate message was not just sent, forcing a retransmit
-	client->gamestateMessageNum = client->netchan.outgoingSequence;
-
 	MSG_Init( &msg, msgBuffer, sizeof( msgBuffer ) );
 
 	// NOTE, MRE: all server->client messages now acknowledge
@@ -362,6 +357,12 @@ void SV_SendClientGameState( client_t *client )
 		[client, &msg] {
 			Log::Debug( "Sending %i bytes in gamestate to client: %i",
 			            msg.cursize, client - svs.clients );
+
+			// when we receive the first packet from the client, we will
+			// notice that it is from a different serverid and that the
+			// gamestate message was not just sent, forcing a retransmit
+			client->gamestateMessageNum =
+				client->netchan.outgoingSequence + SV_Netchan_NumQueued( client );
 
 			SV_SendMessageToClient( &msg, client );
 		} );
