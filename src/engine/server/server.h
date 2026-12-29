@@ -128,7 +128,6 @@ struct netchan_buffer_t
 {
 	msg_t                   msg;
 	byte                    msgBuffer[ MAX_MSGLEN ];
-	char                    lastClientCommandString[ MAX_STRING_CHARS ];
 	netchan_buffer_t *next;
 };
 
