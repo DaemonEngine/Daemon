@@ -900,6 +900,13 @@ bool R_LoadIQModel( model_t *mod, const void *buffer, int filesize,
 		surface->num_vertexes = mesh->num_vertexes;
 		surface->first_triangle = mesh->first_triangle;
 		surface->num_triangles = mesh->num_triangles;
+
+		uint64_t hash = FNV1AHashInit();
+		hash = FNV1AHashBytes( hash, &IQModel, sizeof( IQModel ) );
+		hash = FNV1AHashBytes( hash, &surface, sizeof( surface ) );
+		hash = FNV1AHashBytes( hash, &IQModel->num_joints, sizeof( IQModel->num_joints ) );
+		surface->skinCacheBaseHash = hash;
+
 		surface->vbo = vbo;
 		surface->ibo = ibo;
 	}

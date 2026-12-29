@@ -1055,6 +1055,59 @@ static bool SkinCacheBonesEqual(
 	return true;
 }
 
+// FNV-1a 64-bit offset basis.
+static constexpr uint64_t FNV1A_OFFSET_BASIS = 14695981039346656037ULL;
+// FNV-1a 64-bit prime.
+static constexpr uint64_t FNV1A_PRIME = 1099511628211ULL;
+
+// Initialize a 64-bit FNV-1a hash.
+uint64_t FNV1AHashInit()
+{
+	return FNV1A_OFFSET_BASIS;
+}
+
+// Compute a 64-bit FNV-1a hash over a byte sequence.
+uint64_t FNV1AHashBytes( uint64_t hash, const void* data, size_t size )
+{
+	const unsigned char* bytes = static_cast<const unsigned char*>( data );
+
+	for ( size_t i = 0; i < size; i++ )
+	{
+		hash ^= bytes[ i ];
+		hash *= FNV1A_PRIME;
+	}
+
+	return hash;
+}
+
+// Compute a hash over the bone count and transforms.
+static uint64_t SkinCacheHashBones( const transform_t* bones, int numBones )
+{
+	uint64_t hash = FNV1AHashInit();
+
+	hash = FNV1AHashBytes( hash, &numBones, sizeof( numBones ) );
+
+	const transform_t *lastBone = bones + numBones;
+
+	for ( const transform_t* bone = bones; bone < lastBone; bone++ )
+	{
+		hash = FNV1AHashBytes( hash, bone->rot, sizeof( bone->rot ) );
+		hash = FNV1AHashBytes( hash, bone->trans, sizeof( bone->trans ) );
+		hash = FNV1AHashBytes( hash, &bone->scale, sizeof( bone->scale ) );
+	}
+
+	return hash;
+}
+
+// 64-bit golden ratio constant used by Boost-style hash combination.
+static constexpr uint64_t HASH_COMBINE_GOLDEN_RATIO = 0x9E3779B97F4A7C15ULL;
+
+// Combine the surface and pose hashes using a Boost-style hash combine operation.
+static inline uint64_t SkinCacheHashCombine( uint64_t a, uint64_t b )
+{
+	return a ^ ( b + HASH_COMBINE_GOLDEN_RATIO + ( a << 6 ) + ( a >> 2 ) );
+}
+
 struct MD5SkinCacheEntry
 {
 	const md5Model_t* model;
@@ -1342,6 +1395,8 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 struct IQMSkinCacheEntry
 {
+	uint64_t hash;
+
 	const IQModel_t* model;
 	const srfIQModel_t* surface;
 	bool skipTangents;
@@ -1355,15 +1410,21 @@ static std::vector<IQMSkinCacheEntry> iqmSkinCache;
 static int iqmSkinCacheFrame = -1;
 
 static IQMSkinCacheEntry* FindIQMSkinCache(
+	uint64_t& hash,
 	const IQModel_t* model,
 	const srfIQModel_t* surface,
 	bool skipTangents,
 	const transform_t* bones,
 	int numBones )
 {
+	uint64_t poseHash = SkinCacheHashBones( bones, numBones );
+	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
+
 	for ( IQMSkinCacheEntry& entry : iqmSkinCache )
 	{
-		if ( entry.model == model
+		if ( entry.hash == hash
+			// To rule out hash collisions.
+			&& entry.model == model
 			&& entry.surface == surface
 			&& entry.skipTangents == skipTangents
 			&& entry.numBones == numBones
@@ -1496,8 +1557,10 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 	bool cacheable = r_cpuVertexSkinningCache.Get() && model->num_joints > 0 && model->blendWeights && model->blendIndexes;
 
+	uint64_t hash = 0;
+
 	IQMSkinCacheEntry* cached = cacheable
-		? FindIQMSkinCache( model, surf, tess.skipTangents, bones, model->num_joints )
+		? FindIQMSkinCache( hash, model, surf, tess.skipTangents, bones, model->num_joints )
 		: nullptr;
 
 	IQMSkinCacheEntry entry;
@@ -1505,6 +1568,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 	if ( cacheable && !cached )
 	{
+		entry.hash = hash;
 		entry.model = model;
 		entry.surface = surf;
 		entry.skipTangents = tess.skipTangents;
