@@ -112,11 +112,6 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg )
 
 		MSG_Copy( &netbuf->msg, netbuf->msgBuffer, sizeof( netbuf->msgBuffer ), msg );
 
-		// copy the command, since the command number used for encryption is
-		// already compressed in the buffer, and receiving a new command would
-		// otherwise lose the proper encryption key
-		strcpy( netbuf->lastClientCommandString, client->lastClientCommandString );
-
 		netbuf->next = nullptr;
 
 		if ( !client->netchan_start_queue )
