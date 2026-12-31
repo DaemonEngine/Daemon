@@ -403,6 +403,9 @@ else()
 		endif()
 	endif()
 
+	# Use -O3 with RelWithDebInfo build (already the default for Release build).
+	set_c_cxx_flag("-O3" RELWITHDEBINFO)
+
 	# Extra debug flags.
 	set_c_cxx_flag("-g3" RELWITHDEBINFO)
 	set_c_cxx_flag("-g3" DEBUG)
