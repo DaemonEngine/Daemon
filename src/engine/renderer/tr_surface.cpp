@@ -1426,6 +1426,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 struct IQMSkinCacheEntry
 {
 	uint64_t hash;
+	size_t next;
 
 	const IQModel_t* model;
 	const srfIQModel_t* surface;
@@ -1436,9 +1437,48 @@ struct IQMSkinCacheEntry
 	std::vector<SkinCacheVertex> vertices;
 };
 
+static constexpr size_t IQM_SKIN_CACHE_NO_ENTRY = static_cast<size_t>( -1 );
+
 static std::vector<IQMSkinCacheEntry> iqmSkinCache;
 static size_t iqmSkinCacheCount = 0;
 static int iqmSkinCacheFrame = -1;
+
+// Keep a power-of-two bucket count, initially 1024.
+static std::vector<size_t> iqmSkinCacheBuckets( 1024, IQM_SKIN_CACHE_NO_ENTRY );
+
+static void RehashIQMSkinCache( size_t numBuckets )
+{
+	iqmSkinCacheBuckets.assign( numBuckets, IQM_SKIN_CACHE_NO_ENTRY );
+
+	for ( size_t i = 0; i < iqmSkinCacheCount; i++ )
+	{
+		IQMSkinCacheEntry& entry = iqmSkinCache[ i ];
+
+		size_t bucket = ( entry.hash ^ ( entry.hash >> 32 ) ) & ( numBuckets - 1 );
+
+		entry.next = iqmSkinCacheBuckets[ bucket ];
+		iqmSkinCacheBuckets[ bucket ] = i;
+	}
+}
+
+static void EnsureIQMSkinCacheCapacity()
+{
+	if ( iqmSkinCacheCount >= iqmSkinCacheBuckets.size() )
+	{
+		RehashIQMSkinCache( iqmSkinCacheBuckets.size() * 2 );
+	}
+}
+
+static void InsertIQMSkinCache( size_t index )
+{
+	IQMSkinCacheEntry& entry = iqmSkinCache[ index ];
+
+	size_t bucket = ( entry.hash ^ ( entry.hash >> 32 ) )
+		& ( iqmSkinCacheBuckets.size() - 1 );
+
+	entry.next = iqmSkinCacheBuckets[ bucket ];
+	iqmSkinCacheBuckets[ bucket ] = index;
+}
 
 static IQMSkinCacheEntry* FindIQMSkinCache(
 	uint64_t& hash,
@@ -1451,7 +1491,12 @@ static IQMSkinCacheEntry* FindIQMSkinCache(
 	uint64_t poseHash = SkinCacheHashBones( bones, numBones );
 	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
 
-	for ( size_t i = 0; i < iqmSkinCacheCount; i++ )
+	size_t bucket = ( hash ^ ( hash >> 32 ) )
+		& ( iqmSkinCacheBuckets.size() - 1 );
+
+	for ( size_t i = iqmSkinCacheBuckets[ bucket ];
+		i != IQM_SKIN_CACHE_NO_ENTRY;
+		i = iqmSkinCache[ i ].next )
 	{
 		IQMSkinCacheEntry& entry = iqmSkinCache[ i ];
 
@@ -1483,10 +1528,13 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 	{
 		iqmSkinCacheCount = 0;
 		iqmSkinCacheFrame = tr.frameCount;
-	
+
+		std::fill( iqmSkinCacheBuckets.begin(), iqmSkinCacheBuckets.end(), IQM_SKIN_CACHE_NO_ENTRY );
+
 		const int clearInterval = r_cpuVertexSkinningCacheClearInterval.Get();
 
-		if ( clearInterval == 0 || ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
+		if ( clearInterval == 0
+			|| ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
 		{
 			iqmSkinCache.clear();
 		}
@@ -1604,15 +1652,20 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 		: nullptr;
 
 	SkinCacheVertex* cacheVertices = nullptr;
+	size_t cacheEntryIndex = IQM_SKIN_CACHE_NO_ENTRY;
 
 	if ( cacheable && !cached )
 	{
+		EnsureIQMSkinCacheCapacity();
+
 		if ( iqmSkinCacheCount == iqmSkinCache.size() )
 		{
 			iqmSkinCache.emplace_back();
 		}
 
-		IQMSkinCacheEntry& entry = iqmSkinCache[ iqmSkinCacheCount++ ];
+		cacheEntryIndex = iqmSkinCacheCount++;
+
+		IQMSkinCacheEntry& entry = iqmSkinCache[ cacheEntryIndex ];
 
 		entry.hash = hash;
 		entry.model = model;
@@ -1793,7 +1846,7 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 
 	if ( cacheVertices )
 	{
-		const IQMSkinCacheEntry& stored = iqmSkinCache[ iqmSkinCacheCount - 1 ];
+		const IQMSkinCacheEntry& stored = iqmSkinCache[ cacheEntryIndex ];
 
 		// OpenMP overhead may be too high.
 		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
@@ -1810,6 +1863,8 @@ void Tess_SurfaceIQM( srfIQModel_t *surf ) {
 				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
 			}
 		}
+
+		InsertIQMSkinCache( cacheEntryIndex );
 	}
 
 	tess.numIndexes  += numIndexes;
