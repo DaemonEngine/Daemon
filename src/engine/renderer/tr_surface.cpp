@@ -1116,6 +1116,7 @@ static inline uint64_t SkinCacheHashCombine( uint64_t a, uint64_t b )
 struct MD5SkinCacheEntry
 {
 	uint64_t hash;
+	size_t next;
 
 	const md5Model_t* model;
 	const md5Surface_t* surface;
@@ -1126,9 +1127,48 @@ struct MD5SkinCacheEntry
 	std::vector<SkinCacheVertex> vertices;
 };
 
+static constexpr size_t MD5_SKIN_CACHE_NO_ENTRY = static_cast<size_t>( -1 );
+
 static std::vector<MD5SkinCacheEntry> md5SkinCache;
 static size_t md5SkinCacheCount = 0;
 static int md5SkinCacheFrame = -1;
+
+// Keep a power-of-two bucket count, initially 1024.
+static std::vector<size_t> md5SkinCacheBuckets( 1024, MD5_SKIN_CACHE_NO_ENTRY );
+
+static void RehashMD5SkinCache( size_t numBuckets )
+{
+	md5SkinCacheBuckets.assign( numBuckets, MD5_SKIN_CACHE_NO_ENTRY );
+
+	for ( size_t i = 0; i < md5SkinCacheCount; i++ )
+	{
+		MD5SkinCacheEntry& entry = md5SkinCache[ i ];
+
+		size_t bucket = ( entry.hash ^ ( entry.hash >> 32 ) ) & ( numBuckets - 1 );
+
+		entry.next = md5SkinCacheBuckets[ bucket ];
+		md5SkinCacheBuckets[ bucket ] = i;
+	}
+}
+
+static void EnsureMD5SkinCacheCapacity()
+{
+	if ( md5SkinCacheCount >= md5SkinCacheBuckets.size() )
+	{
+		RehashMD5SkinCache( md5SkinCacheBuckets.size() * 2 );
+	}
+}
+
+static void InsertMD5SkinCache( size_t index )
+{
+	MD5SkinCacheEntry& entry = md5SkinCache[ index ];
+
+	size_t bucket = ( entry.hash ^ ( entry.hash >> 32 ) )
+		& ( md5SkinCacheBuckets.size() - 1 );
+
+	entry.next = md5SkinCacheBuckets[ bucket ];
+	md5SkinCacheBuckets[ bucket ] = index;
+}
 
 static MD5SkinCacheEntry* FindMD5SkinCache(
 	uint64_t& hash,
@@ -1138,10 +1178,15 @@ static MD5SkinCacheEntry* FindMD5SkinCache(
 	const transform_t* bones,
 	int numBones )
 {
-	uint64_t poseHash = SkinCacheHashBones( bones, model->numBones );
+	uint64_t poseHash = SkinCacheHashBones( bones, numBones );
 	hash = SkinCacheHashCombine( surface->skinCacheBaseHash, poseHash );
 
-	for ( size_t i = 0; i < md5SkinCacheCount; i++ )
+	size_t bucket = ( hash ^ ( hash >> 32 ) )
+		& ( md5SkinCacheBuckets.size() - 1 );
+
+	for ( size_t i = md5SkinCacheBuckets[ bucket ];
+		i != MD5_SKIN_CACHE_NO_ENTRY;
+		i = md5SkinCache[ i ].next )
 	{
 		MD5SkinCacheEntry& entry = md5SkinCache[ i ];
 
@@ -1174,9 +1219,12 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 		md5SkinCacheCount = 0;
 		md5SkinCacheFrame = tr.frameCount;
 
+		std::fill( md5SkinCacheBuckets.begin(), md5SkinCacheBuckets.end(), MD5_SKIN_CACHE_NO_ENTRY );
+
 		const int clearInterval = r_cpuVertexSkinningCacheClearInterval.Get();
 
-		if ( clearInterval == 0 || ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
+		if ( clearInterval == 0
+			|| ( clearInterval > 0 && tr.frameCount % clearInterval == 0 ) )
 		{
 			md5SkinCache.clear();
 		}
@@ -1254,15 +1302,20 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 		: nullptr;
 
 	SkinCacheVertex* cacheVertices = nullptr;
+	size_t cacheEntryIndex = MD5_SKIN_CACHE_NO_ENTRY;
 
 	if ( cacheable && !cached )
 	{
+		EnsureMD5SkinCacheCapacity();
+
 		if ( md5SkinCacheCount == md5SkinCache.size() )
 		{
 			md5SkinCache.emplace_back();
 		}
 
-		MD5SkinCacheEntry& entry = md5SkinCache[ md5SkinCacheCount++ ];
+		cacheEntryIndex = md5SkinCacheCount++;
+
+		MD5SkinCacheEntry& entry = md5SkinCache[ cacheEntryIndex ];
 
 		entry.hash = hash;
 		entry.model = model;
@@ -1400,7 +1453,7 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 
 	if ( cacheVertices )
 	{
-		const MD5SkinCacheEntry& stored = md5SkinCache[ md5SkinCacheCount - 1 ];
+		const MD5SkinCacheEntry& stored = md5SkinCache[ cacheEntryIndex ];
 
 		// OpenMP overhead may be too high.
 		// #pragma omp parallel for schedule( dynamic, 64 ) if ( Omp::GetThreads() > 1 )
@@ -1417,6 +1470,8 @@ static void Tess_SurfaceMD5( md5Surface_t *srf )
 				std::memcpy( dst->qtangents, src.qtangents, sizeof( src.qtangents ) );
 			}
 		}
+
+		InsertMD5SkinCache( cacheEntryIndex );
 	}
 
 	tess.numIndexes += numIndexes;
