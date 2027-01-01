@@ -1771,6 +1771,9 @@ enum
 
 #define REFLECTION_CUBEMAP_VERSION 0
 
+uint64_t FNV1AHashInit();
+uint64_t FNV1AHashBytes( uint64_t hash, const void* data, size_t size );
+
 	/*
 	==============================================================================
 	MDV MODELS - meta format for vertex animation models like .md2, .md3, .mdc
@@ -1894,6 +1897,8 @@ enum
 		md5Weight_t       *weights;
 
 		struct md5Model_t *model;
+
+		uint64_t skinCacheBaseHash;
 	};
 
 	struct md5Bone_t
@@ -2004,7 +2009,7 @@ enum
 		float           *bitangents;
 		float           *texcoords;
 		byte            *blendIndexes;
-		byte            *blendWeights;
+		float           *blendWeights;
 		byte            *colors;
 		int             *triangles;
 
@@ -2036,6 +2041,8 @@ enum
 		IQModel_t       *data;
 		int             first_vertex, num_vertexes;
 		int             first_triangle, num_triangles;
+
+		uint64_t skinCacheBaseHash;
 
 		VBO_t *vbo;
 		IBO_t *ibo;

@@ -293,6 +293,12 @@ bool R_LoadMD5( model_t *mod, const char *buffer, const char *modName )
 			return false;
 		}
 
+		uint64_t hash = FNV1AHashInit();
+		hash = FNV1AHashBytes( hash, &md5, sizeof( md5 ) );
+		hash = FNV1AHashBytes( hash, &surf, sizeof( surf ) );
+		hash = FNV1AHashBytes( hash, &md5->numBones, sizeof( md5->numBones ) );
+		surf->skinCacheBaseHash = hash;
+
 		// change to surface identifier
 		surf->surfaceType = surfaceType_t::SF_MD5;
 
