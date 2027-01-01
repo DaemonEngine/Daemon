@@ -402,56 +402,19 @@ void CL_Record(std::string demo_name)
     // NOTE, MRE: all server->client messages now acknowledge
     MSG_WriteLong( &buf, clc.reliableSequence );
 
-    MSG_WriteByte( &buf, svc_gamestate );
-    MSG_WriteLong( &buf, clc.serverCommandSequence );
+	SV_WriteGamestate(
+		buf, clc.clientNum, clc.serverCommandSequence, clc.reliableSequence, cl.gameState,
+		[]( int num ) { return &cl.entityBaselines[ num ]; },
+		[&buf] {
+			// demo_play sets the sequence number before each message during ininitialization,
+			// so we don't have to manufacture an increasing sequence number.
+			int seq = LittleLong( clc.serverMessageSequence - 1 );
+			FS_Write( &seq, 4, clc.demofile );
 
-
-    // configstrings
-    for ( int i = 0; i < MAX_CONFIGSTRINGS; i++ )
-    {
-        if ( cl.gameState[i].empty() )
-        {
-            continue;
-        }
-
-        MSG_WriteByte( &buf, svc_configstring );
-        MSG_WriteShort( &buf, i );
-        MSG_WriteBigString( &buf, cl.gameState[i].c_str() );
-    }
-
-    // baselines
-    entityState_t nullstate{};
-
-    for ( int i = 0; i < MAX_GENTITIES; i++ )
-    {
-        entityState_t *ent = &cl.entityBaselines[ i ];
-
-        if ( !ent->number )
-        {
-            continue;
-        }
-
-        MSG_WriteByte( &buf, svc_baseline );
-        MSG_WriteDeltaEntity( &buf, &nullstate, ent, true );
-    }
-
-    MSG_WriteByte( &buf, svc_EOF );
-
-    // finished writing the gamestate stuff
-
-    // write the client num
-    MSG_WriteLong( &buf, clc.clientNum );
-
-    // finished writing the client packet
-    MSG_WriteByte( &buf, svc_EOF );
-
-    // write it to the demo file
-    int len = LittleLong( clc.serverMessageSequence - 1 );
-    FS_Write( &len, 4, clc.demofile );
-
-    len = LittleLong( buf.cursize );
-    FS_Write( &len, 4, clc.demofile );
-    FS_Write( buf.data, buf.cursize, clc.demofile );
+			int len = LittleLong( buf.cursize );
+			FS_Write( &len, 4, clc.demofile );
+			FS_Write( buf.data, buf.cursize, clc.demofile );
+		} );
 
     // the rest of the demo file will be copied from net messages
 }

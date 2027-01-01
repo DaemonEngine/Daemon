@@ -55,6 +55,18 @@ void SV_Netchan_FreeQueue( client_t *client )
 	client->netchan_end_queue = client->netchan_start_queue;
 }
 
+size_t SV_Netchan_NumQueued( client_t *client )
+{
+	size_t num = !!client->netchan.unsentFragments;
+
+	for ( netchan_buffer_t *buf = client->netchan_start_queue; buf; buf = buf->next )
+	{
+		++num;
+	}
+
+	return num;
+}
+
 /*
 =================
 SV_Netchan_TransmitNextFragment

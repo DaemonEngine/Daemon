@@ -256,6 +256,10 @@ enum svc_ops_e
   svc_EOF
 };
 
+// Intended as a loose upper bound. There is overhead for the presence/absence
+// bits etc., but many fields are less than 32 bits
+#define MAX_DELTA_ENTITY_SIZE ( sizeof( entityState_t ) )
+
 //
 // client to server
 //
@@ -268,6 +272,13 @@ enum clc_ops_e
   clc_clientCommand, // [string] message
   clc_EOF,
 };
+
+// sv_client.cpp
+void SV_WriteGamestate(
+	msg_t &msg, int clientNum, int serverReliableSequence, int lastClientCommandReceived,
+	const GameStateCSs &configstrings,
+	std::function<const entityState_t *( int )> baseline,
+	std::function<void()> sendMessage );
 
 /*
 ==============================================================

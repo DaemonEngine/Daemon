@@ -330,19 +330,12 @@ the wrong gamestate.
 */
 void SV_SendClientGameState( client_t *client )
 {
-	int           start;
-	entityState_t *base;
 	msg_t         msg;
 	byte          msgBuffer[ MAX_MSGLEN ];
 
 	Log::Debug( "SV_SendClientGameState() for %s", client->name );
 	Log::Debug( "Going from CS_CONNECTED to CS_PRIMED for %s", client->name );
 	client->state = clientState_t::CS_PRIMED;
-
-	// when we receive the first packet from the client, we will
-	// notice that it is from a different serverid and that the
-	// gamestate message was not just sent, forcing a retransmit
-	client->gamestateMessageNum = client->netchan.outgoingSequence;
 
 	MSG_Init( &msg, msgBuffer, sizeof( msgBuffer ) );
 
@@ -357,56 +350,77 @@ void SV_SendClientGameState( client_t *client )
 	// TODO(0.57): remove. The client will just throw away old commands on getting a gamestate
 	SV_UpdateServerCommandsToClient( client, &msg );
 
-	// send the gamestate
+	SV_WriteGamestate(
+		msg, client - svs.clients, client->reliableSequence,
+		client->lastClientCommand, sv.configstrings,
+		[]( int num ) { return &sv.svEntities[ num ].baseline; },
+		[client, &msg] {
+			Log::Debug( "Sending %i bytes in gamestate to client: %i",
+			            msg.cursize, client - svs.clients );
+
+			// when we receive the first packet from the client, we will
+			// notice that it is from a different serverid and that the
+			// gamestate message was not just sent, forcing a retransmit
+			client->gamestateMessageNum =
+				client->netchan.outgoingSequence + SV_Netchan_NumQueued( client );
+
+			SV_SendMessageToClient( &msg, client );
+		} );
+}
+
+// Should not reference `sv` since it is also used by the client to initiate demos.
+void SV_WriteGamestate(
+	msg_t &msg, int clientNum, int serverReliableSequence, int lastClientCommandReceived,
+	const GameStateCSs &configstrings,
+	std::function<const entityState_t *( int )> baseline,
+	std::function<void()> sendMessage )
+{
 	MSG_WriteByte( &msg, svc_gamestate );
-	MSG_WriteLong( &msg, client->reliableSequence );
+	MSG_WriteLong( &msg, serverReliableSequence );
 
 	// write the configstrings
-	for ( start = 0; start < MAX_CONFIGSTRINGS; start++ )
+	for ( int start = 0; start < MAX_CONFIGSTRINGS; start++ )
 	{
-		if ( sv.configstrings[ start ][ 0 ] )
+		if ( !configstrings[ start ].empty() )
 		{
 			MSG_WriteByte( &msg, svc_configstring );
 			MSG_WriteShort( &msg, start );
-			MSG_WriteBigString( &msg, sv.configstrings[ start ] );
+			MSG_WriteBigString( &msg, configstrings[ start ].c_str() );
 		}
 	}
 
 	// write the baselines
 	entityState_t nullstate{};
 
-	for ( start = 0; start < MAX_GENTITIES; start++ )
+	for ( int start = 0; start < MAX_GENTITIES; start++ )
 	{
-		base = &sv.svEntities[ start ].baseline;
+		const entityState_t *base = baseline( start );
 
 		if ( !base->number )
 		{
 			continue;
 		}
 
-		MSG_WriteByte( &msg, svc_baseline );
-		MSG_WriteDeltaEntity( &msg, &nullstate, base, true );
-
-		if ( MAX_MSGLEN - msg.cursize < 128 ) {
+		if ( msg.cursize + MAX_DELTA_ENTITY_SIZE > MAX_MSGLEN - 32 ) {
 			// We have too many entities to put them all into one msg_t, so split it here
 			MSG_WriteByte( &msg, svc_gamestatePartial );
-			SV_SendMessageToClient( &msg, client );
+			sendMessage();
 
-			MSG_Init( &msg, msgBuffer, sizeof( msgBuffer ) );
-			MSG_WriteLong( &msg, client->lastClientCommand );
+			MSG_Init( &msg, msg.data, msg.maxsize );
+			MSG_WriteLong( &msg, lastClientCommandReceived );
 			MSG_WriteByte( &msg, svc_gamestate );
 		}
+
+		MSG_WriteByte( &msg, svc_baseline );
+		MSG_WriteDeltaEntity( &msg, &nullstate, base, true );
 	}
 
 	MSG_WriteByte( &msg, svc_EOF );
 
-	MSG_WriteLong( &msg, client - svs.clients );
-
-	// NERVE - SMF - debug info
-	Log::Debug( "Sending %i bytes in gamestate to client: %i", msg.cursize, client - svs.clients );
+	MSG_WriteLong( &msg, clientNum );
 
 	// deliver this to the client
-	SV_SendMessageToClient( &msg, client );
+	sendMessage();
 }
 
 /*
