@@ -954,15 +954,18 @@ static void ParseTriangleSurface( dsurface_t* ds, drawVert_t* verts, bspSurface_
 
 	surf->shader = ShaderForShaderNum( ds->shaderNum );
 
-	if ( r_singleShader->integer && !surf->shader->isSky ) {
-		surf->shader = tr.defaultShader;
-	}
-
-	// We may have a nodraw surface, because they might still need to be around for movement clipping
-	if ( s_worldData.shaders[LittleLong( ds->shaderNum )].surfaceFlags & SURF_NODRAW ) {
+	/* Skip a nodraw surface, which may still be there for movement clipping. Decide by the surfaceparm of
+	the parsed shader, not by the surface flags stored in the BSP. The ioquake3 renderer reads the stored
+	flags only for patches and never checks faces or triangle surfaces for nodraw. Some maps of Smokin'
+	Guns have drawn surfaces whose stored flags say nodraw, such as the doors of dm_steamboat. */
+	if ( surf->shader->surfaceFlags & SURF_NODRAW ) {
 		static surfaceType_t skipData = surfaceType_t::SF_SKIP;
 		surf->data = &skipData;
 		return;
+	}
+
+	if ( r_singleShader->integer && !surf->shader->isSky ) {
+		surf->shader = tr.defaultShader;
 	}
 
 	srfGeneric_t* cv = ( srfGeneric_t* ) ri.Hunk_Alloc( sizeof( *cv ), ha_pref::h_low );
